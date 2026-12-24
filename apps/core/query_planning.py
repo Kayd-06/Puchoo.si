@@ -17,6 +17,7 @@ from sqlglot import exp, parse_one
 from sqlglot.errors import SqlglotError
 
 from apps.core.semantic_layer import parse_schema
+from apps.core.schema_synonyms import identifier_words, safe_value_line, synonym_expanded_words, synonym_hint_text
 from apps.core.answer_policy import ANSWER_POLICY, planning_reference
 
 
@@ -65,16 +66,26 @@ def _schema_catalog(schema: str, question: str) -> str:
 
     tables = parse_schema(schema)
     tokens = set(re.findall(r"[a-z][a-z0-9_]+", question.lower()))
+    synonym_words = synonym_expanded_words(schema, question)
     ranked = sorted(
         tables,
-        key=lambda table: len(tokens & (set(table.name.lower().split("_")) | {c.lower() for c in table.columns})),
+        key=lambda table: (
+            len(tokens & (set(table.name.lower().split("_")) | {c.lower() for c in table.columns})),
+            len(synonym_words & set().union(
+                identifier_words(table.name), *(identifier_words(c) for c in table.columns)
+            )),
+        ),
         reverse=True,
     )
     max_chars = _configured_int("LOCAL_SQL_SCHEMA_MAX_CHARS", DEFAULT_SCHEMA_CONTEXT_CHARS, 1_000, 50_000)
     blocks: list[str] = []
     for table in ranked:
-        # Planner catalog intentionally excludes representative categorical values.
-        block = "\n".join(line for line in table.block.splitlines() if not line.startswith("Values for "))
+        # Keep safe category values (grade, section, status) so the planner can
+        # match "class 10" to a stored "Grade 10". Private columns stay hidden.
+        block = "\n".join(
+            line for line in table.block.splitlines()
+            if not line.startswith("Values for ") or safe_value_line(line)
+        )
         candidate = "\n\n".join(blocks + [block])
         if len(candidate) > max_chars:
             continue
@@ -260,6 +271,9 @@ def parse_plan_json(content: str, *, schema: str, original_question: str) -> Str
 def plan_complex_query(client: PlannerClient, *, schema: str, question: str) -> StructuredQueryPlan:
     catalog = _schema_catalog(schema, question)
     request = question + "\n\n" + planning_reference()
+    hints = synonym_hint_text(schema, question)
+    if hints:
+        request += "\n\n" + hints
     plan = parse_plan_json(client.generate_plan(schema=catalog, question=request), schema=schema, original_question=question)
     if plan.needs_clarification:
         # One bounded reconsideration, never a server-side bypass of an unresolved rule.

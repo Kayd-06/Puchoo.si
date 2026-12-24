@@ -20,6 +20,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from apps.core.guardrails import SchemaCatalog
 from apps.core.upload_limits import MAX_INPUT_BYTES, UploadLimitError, UploadLimits, read_raw_grid, read_tabular
 from apps.core import company_files, tally_import
+from apps.core.schema_synonyms import column_is_private, is_label_category_column, safe_label_value
 from apps.core.data_privacy import (
     is_financial_report_file,
     report_metadata_path,
@@ -727,14 +728,21 @@ def get_schema_snapshot(database_uri: str, *, connect_args: dict | None = None) 
             for column in columns:
                 column_name = str(column["name"])
                 column_tables.setdefault(column_name, []).append(table)
-                if connection is not None and column_name.lower().endswith(categorical_suffixes):
+                label_category = is_label_category_column(column_name)
+                if connection is not None and (
+                    (column_name.lower().endswith(categorical_suffixes) and not column_is_private(column_name))
+                    or label_category
+                ):
                     quoted_table = preparer.quote(table)
                     quoted_column = preparer.quote(column_name)
                     values = connection.execute(text(
                         f"SELECT DISTINCT {quoted_column} FROM {quoted_table} "
                         f"WHERE {quoted_column} IS NOT NULL LIMIT 13"
                     )).scalars().all()
-                    if 0 < len(values) <= 12 and all(safe_value_hint(value) for value in values):
+                    # Label columns such as grade may hold "Grade 10"; other
+                    # columns keep the strict no-digit rule.
+                    value_ok = safe_label_value if label_category else safe_value_hint
+                    if 0 < len(values) <= 12 and all(value_ok(value) for value in values):
                         table_lines.append(
                             f"Values for {column_name}: " + ", ".join(repr(str(value)) for value in values)
                         )
