@@ -261,3 +261,38 @@ class MemoryDeletion(Base):
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     next_attempt_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
     completed: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+class ReminderSendLog(Base):
+    """Audit log for every reminder email attempt (stores hash + masked email, never raw PII)."""
+
+    __tablename__ = "reminder_send_logs"
+    __table_args__ = (
+        Index("ix_reminder_send_logs_scope", "tenant_id", "workspace_id", "created_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
+    sent_by_user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
+    recipient_email_hash: Mapped[str] = mapped_column(String(64), index=True, nullable=False)
+    recipient_masked: Mapped[str] = mapped_column(String(255), nullable=False)
+    subject: Mapped[str] = mapped_column(String(255), nullable=False)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    error_summary: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False, index=True)
+
+
+class ReminderOptOut(Base):
+    """Emails opted out of reminder batches for a workspace."""
+
+    __tablename__ = "reminder_opt_outs"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "workspace_id", "email_normalized", name="uq_reminder_opt_out_scope"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    tenant_id: Mapped[str] = mapped_column(String(36), index=True, nullable=False)
+    workspace_id: Mapped[str] = mapped_column(String(100), index=True, nullable=False)
+    email_normalized: Mapped[str] = mapped_column(String(255), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

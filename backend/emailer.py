@@ -1,5 +1,6 @@
 """Send transactional verification codes without exposing them in logs."""
 
+import html
 import smtplib
 import ssl
 from email.mime.multipart import MIMEMultipart
@@ -63,6 +64,43 @@ def send_email_changed_notice(to_email: str) -> None:
     """
     message.attach(MIMEText(text, "plain", "utf-8"))
     message.attach(MIMEText(html, "html", "utf-8"))
+    _deliver(message)
+
+
+
+def send_reminder_email(to_email: str, subject: str, body: str) -> None:
+    """Send a workspace reminder email using the configured SMTP transport."""
+
+    safe_subject = " ".join(subject.replace("\r", " ").replace("\n", " ").split()).strip()
+    if not safe_subject:
+        raise EmailDeliveryError("invalid subject")
+    safe_body = body.replace("\r\n", "\n").strip()
+    if not safe_body:
+        raise EmailDeliveryError("invalid body")
+
+    message = _message(to_email)
+    message["Subject"] = safe_subject
+    escaped_subject = html.escape(safe_subject)
+    escaped_body = html.escape(safe_body).replace("\n", "<br />")
+    html_content = f"""
+    <html>
+      <body style="margin:0;background:#f4f7fb;font-family:Helvetica,Arial,sans-serif;">
+        <table width="100%" cellpadding="0" cellspacing="0" style="padding:32px 0;">
+          <tr><td align="center">
+            <table width="100%" style="max-width:560px;background:#ffffff;border-radius:16px;padding:28px;">
+              <tr><td>
+                <p style="margin:0;color:#6b7280;font-size:12px;">Puchoo.si Reminder</p>
+                <h1 style="margin:10px 0 16px;color:#111827;font-size:20px;font-weight:600;">{escaped_subject}</h1>
+                <div style="color:#1f2937;font-size:14px;line-height:1.6;">{escaped_body}</div>
+              </td></tr>
+            </table>
+          </td></tr>
+        </table>
+      </body>
+    </html>
+    """
+    message.attach(MIMEText(safe_body + "\n", "plain", "utf-8"))
+    message.attach(MIMEText(html_content, "html", "utf-8"))
     _deliver(message)
 
 
