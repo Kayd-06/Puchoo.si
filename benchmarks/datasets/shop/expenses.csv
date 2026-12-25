@@ -1,0 +1,9 @@
+expense_id,expense_date,category,amount,payment_status
+1,2026-09-10,rent,20000,paid
+2,2026-10-10,rent,20000,paid
+3,2026-10-15,electricity,3500,paid
+4,2026-11-10,rent,20000,paid
+5,2026-11-18,supplies,1200,unpaid
+6,2026-12-10,rent,20000,paid
+7,2026-12-12,electricity,4100,paid
+8,2026-12-20,transport,1800,paid

@@ -1,0 +1,8 @@
+payment_id,invoice_id,payment_date,amount_paid,payment_method
+1,101,2026-10-06,800,upi
+2,103,2026-11-05,200,cash
+3,104,2026-11-12,300,upi
+4,106,2026-12-04,640,card
+5,108,2026-12-16,400,upi
+6,109,2026-12-18,150,cash
+7,110,2026-09-25,750,bank_transfer
