@@ -50,6 +50,7 @@ from apps.core.workspaces import (
 from apps.core.upload_limits import MAX_INPUT_BYTES, UploadLimitError
 from apps.api.session import session_manager
 from apps.api.security import (
+    get_workspace_guard,
     require_capability,
     require_connection_admin,
     require_data_manager,
@@ -991,3 +992,73 @@ def get_tables(workspace_id: str, workspace: Dict = Depends(require_workspace_ed
     except ValueError as exc:
         logger.exception("workspace table inspection failed: %s", type(exc).__name__)
         raise HTTPException(status_code=400, detail="The workspace tables could not be inspected.") from None
+
+
+class EntityRelationshipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    target_entity: str = Field(min_length=1, max_length=100, strict=True)
+    source_column: str = Field(min_length=1, max_length=100, strict=True)
+    target_column: str = Field(min_length=1, max_length=100, strict=True)
+    description: str = Field(default="", max_length=300, strict=True)
+
+
+class EntityDefinitionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=100, strict=True)
+    table: str = Field(min_length=1, max_length=100, strict=True)
+    id_column: str = Field(min_length=1, max_length=100, strict=True)
+    id_prefix: str | None = Field(default=None, max_length=16, strict=True)
+    synonyms: List[str] = Field(default_factory=list, max_length=30)
+    description: str = Field(default="", max_length=400, strict=True)
+    relationships: List[EntityRelationshipRequest] = Field(default_factory=list, max_length=30)
+
+
+class CustomMetricRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=100, strict=True)
+    phrases: List[str] = Field(default_factory=list, max_length=20)
+    required_columns: List[str] = Field(default_factory=list, max_length=30)
+    formula: str = Field(min_length=1, max_length=500, strict=True)
+    grain: str = Field(default="group", max_length=60, strict=True)
+    output_alias: str = Field(default="", max_length=100, strict=True)
+
+
+class DisambiguationRuleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    term: str = Field(min_length=1, max_length=100, strict=True)
+    candidate_entities: List[str] = Field(min_length=2, max_length=20)
+    clarification_question: str = Field(default="", max_length=400, strict=True)
+
+
+class WorkspaceSemanticConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entities: List[EntityDefinitionRequest] = Field(default_factory=list, max_length=50)
+    metrics: List[CustomMetricRequest] = Field(default_factory=list, max_length=50)
+    disambiguation_rules: List[DisambiguationRuleRequest] = Field(default_factory=list, max_length=50)
+
+
+@router.get("/{workspace_id}/semantic-config")
+def get_semantic_config(
+    workspace_id: str,
+    workspace: Dict = Depends(get_workspace_guard),
+    user=Depends(require_capability("query_workspace")),
+) -> Dict[str, Any]:
+    return session_manager.get_semantic_config(workspace_id).to_dict()
+
+
+@router.put("/{workspace_id}/semantic-config")
+def update_semantic_config(
+    workspace_id: str,
+    request: WorkspaceSemanticConfigRequest,
+    workspace: Dict = Depends(get_workspace_guard),
+    user=Depends(require_capability("query_workspace")),
+) -> Dict[str, Any]:
+    try:
+        return session_manager.set_semantic_config(workspace_id, request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None

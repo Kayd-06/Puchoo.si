@@ -311,7 +311,8 @@ def generate_query(
         schema = session_manager.get_schema(workspace_id) or get_schema_snapshot(
             workspace["database_uri"], connect_args=workspace.get("connect_args")
         )
-        scope = classify_question_scope(schema, planning_question)
+        semantic_config = session_manager.get_semantic_config(workspace_id)
+        scope = classify_question_scope(schema, planning_question, semantic_config=semantic_config)
         if scope.blocking:
             raise HTTPException(status_code=400, detail="I can only answer questions using data available in this workspace.")
         # Keyword misses (synonyms, translated wording) are advisory only: the
@@ -319,7 +320,10 @@ def generate_query(
         scope_warning = scope.warning
         try:
             planning_question, clarification = resolve_clarifications(
-                schema, planning_question, [item.model_dump() for item in request.clarifications]
+                schema,
+                planning_question,
+                [item.model_dump() for item in request.clarifications],
+                semantic_config=semantic_config,
             )
         except ValueError:
             raise HTTPException(status_code=400, detail="Clarification no longer matches this question. Please ask again.") from None
@@ -363,8 +367,8 @@ def generate_query(
         if client is not None:
             client.retrieved_context = retrieved_context
         if deterministic_sql:
-            intent_plan = build_query_plan(schema, planning_question)
-            focused_schema = select_relevant_schema(schema, intent_plan)
+            intent_plan = build_query_plan(schema, planning_question, semantic_config=semantic_config)
+            focused_schema = select_relevant_schema(schema, intent_plan, semantic_config=semantic_config)
             planned_question = render_planned_question(intent_plan)
             selected_tables = sorted(set(re.findall(r'(?:from|join)\s+["`\[]?([a-z_][\w]*)', deterministic_sql.lower())))
             selected_tables = [name for name in selected_tables if name in {table.name for table in parse_schema(schema)}]
@@ -385,7 +389,12 @@ def generate_query(
         elif decision.route == "planned":
             if not hasattr(client, "generate_plan"):
                 raise SQLGenerationError("Complex-query planning requires a planner-capable model provider.")
-            structured_plan = plan_complex_query(client, schema=schema, question=planning_question)
+            structured_plan = plan_complex_query(
+                client,
+                schema=schema,
+                question=planning_question,
+                semantic_config=semantic_config,
+            )
             if structured_plan.answer_status == "unavailable":
                 return {
                     "status": "answer_unavailable", "question": question,
@@ -414,13 +423,17 @@ def generate_query(
             planned_question = build_plan_sql_request(planning_question, structured_plan)
             public_plan = structured_plan.as_dict()
         else:
-            intent_plan = build_query_plan(schema, planning_question)
-            focused_schema = select_relevant_schema(schema, intent_plan)
+            intent_plan = build_query_plan(schema, planning_question, semantic_config=semantic_config)
+            focused_schema = select_relevant_schema(schema, intent_plan, semantic_config=semantic_config)
             planned_question = render_planned_question(intent_plan)
             selected_tables = intent_plan.tables
             if not intent_plan.tables:
                 # A company with many files: send only the tables the question names.
-                narrowed, narrowed_tables = focus_schema_for_question(schema, planning_question)
+                narrowed, narrowed_tables = focus_schema_for_question(
+                    schema,
+                    planning_question,
+                    semantic_config=semantic_config,
+                )
                 if narrowed_tables:
                     focused_schema, selected_tables = narrowed, narrowed_tables
             public_plan = intent_plan.as_dict()
@@ -432,7 +445,7 @@ def generate_query(
             generated_sql = deterministic_sql
             guarded = executor.validate_query_plan(generated_sql)
             feedback = local_semantic_feedback(planning_question, generated_sql, schema)
-            feedback.extend(plan_semantic_feedback(intent_plan, generated_sql))
+            feedback.extend(plan_semantic_feedback(intent_plan, generated_sql, semantic_config=semantic_config))
             if feedback:
                 raise SQLGenerationError("The schema-based query does not preserve the requested meaning.")
             attempt = 0
@@ -458,7 +471,7 @@ def generate_query(
                 if structured_plan is not None:
                     feedback.extend(plan_constraint_feedback(structured_plan, generated_sql))
                 else:
-                    feedback.extend(plan_semantic_feedback(intent_plan, generated_sql))
+                    feedback.extend(plan_semantic_feedback(intent_plan, generated_sql, semantic_config=semantic_config))
                 try:
                     guarded = executor.validate_query_plan(generated_sql)
                 except SQLParseError as exc:
@@ -652,7 +665,14 @@ def _repair_proposal(
         plan = parse_plan_json(json.dumps(saved_plan), schema=schema, original_question=original_question)
         feedback.extend(plan_constraint_feedback(plan, guarded_repair.sql))
     else:
-        feedback.extend(plan_semantic_feedback(build_query_plan(schema, original_question), guarded_repair.sql))
+        repair_semantic_config = session_manager.get_semantic_config(workspace["id"])
+        feedback.extend(
+            plan_semantic_feedback(
+                build_query_plan(schema, original_question, semantic_config=repair_semantic_config),
+                guarded_repair.sql,
+                semantic_config=repair_semantic_config,
+            )
+        )
     if feedback or not repair_preserves_query(pending.sql, guarded_repair.sql,
             dialect=workspace.get("dialect", "sqlite")):
         raise RepairMeaningError("Automatic repair could not preserve the original query meaning.")

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from apps.core.semantic_layer import parse_schema
+from apps.core.semantic_layer import WorkspaceSemanticConfig, parse_schema, resolve_entities
 
 
 @dataclass(frozen=True)
@@ -80,7 +80,12 @@ def _tokens(value: str) -> set[str]:
     return result
 
 
-def classify_question_scope(schema: str, question: str) -> QuestionScope:
+def classify_question_scope(
+    schema: str,
+    question: str,
+    *,
+    semantic_config: WorkspaceSemanticConfig | None = None,
+) -> QuestionScope:
     """Classify how well a question is anchored to the active schema."""
 
     if _NON_DATA_PATTERN.search(question):
@@ -92,8 +97,18 @@ def classify_question_scope(schema: str, question: str) -> QuestionScope:
         for column in table.columns:
             schema_tokens.update(_tokens(column))
 
+    if semantic_config and semantic_config.entities:
+        for entity in semantic_config.entities:
+            schema_tokens.update(_tokens(entity.name))
+            schema_tokens.update(_tokens(entity.table))
+            schema_tokens.update(_tokens(entity.id_column))
+            for synonym in entity.synonyms:
+                schema_tokens.update(_tokens(synonym))
+
     question_tokens = _tokens(question)
-    has_schema_anchor = bool(question_tokens & schema_tokens)
+    resolution = resolve_entities(question, semantic_config, schema=schema) if semantic_config else None
+    has_entity_anchor = bool(resolution and (resolution.matched_entities or resolution.ambiguous))
+    has_schema_anchor = bool(question_tokens & schema_tokens) or has_entity_anchor
     has_analytics_intent = bool(_ANALYTICS_PATTERN.search(question))
     unmatched_tokens = {
         token for token in question_tokens if not (_variants(token) & schema_tokens)
