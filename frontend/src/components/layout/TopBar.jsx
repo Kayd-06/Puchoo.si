@@ -5,6 +5,7 @@ import {
   Menu,
   CheckCheck,
   ChevronDown,
+  Clock,
   LogOut,
   Trash2,
   UserRound,
@@ -18,6 +19,22 @@ import ThemeToggle from '../ThemeToggle';
 import './notifications.css';
 import './accountMenu.css';
 import { useTheme } from '../../context/ThemeContext';
+
+function remainingTimeLabel(expiresAt, nowMs) {
+  const target = new Date(expiresAt).getTime();
+  if (Number.isNaN(target)) return '';
+  const diffMin = Math.ceil((target - nowMs) / 60_000);
+  if (diffMin <= 0) return 'expiring';
+  if (diffMin < 60) return `${diffMin}m left`;
+  const hours = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  return mins > 0 ? `${hours}h ${mins}m left` : `${hours}h left`;
+}
+
+function roleDisplayName(role) {
+  if (!role) return '';
+  return role.charAt(0).toUpperCase() + role.slice(1);
+}
 
 function timeLabel(value) {
   const date = new Date(value);
@@ -38,6 +55,14 @@ export default function TopBar({ onOpenNavigation }) {
   const [open, setOpen] = useState(false);
   const [accountOpen, setAccountOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const temporaryAccess = user?.temporary_access || null;
+
+  useEffect(() => {
+    if (!temporaryAccess?.expires_at) return undefined;
+    const id = window.setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, [temporaryAccess?.expires_at]);
   const [deletingNotification, setDeletingNotification] = useState('');
   const [notificationError, setNotificationError] = useState('');
   const notificationRef = useRef(null);
@@ -258,6 +283,21 @@ export default function TopBar({ onOpenNavigation }) {
             </section>
           )}
         </div>
+        {temporaryAccess && (
+          <button
+            type="button"
+            className="topbar-temp-access-badge"
+            onClick={() => navigate('/settings')}
+            title={`Temporary ${roleDisplayName(temporaryAccess.role)} access until ${new Date(temporaryAccess.expires_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`}
+            aria-label={`Temporary ${roleDisplayName(temporaryAccess.role)} access, ${remainingTimeLabel(temporaryAccess.expires_at, nowMs)}`}
+          >
+            <Clock size={13} aria-hidden="true" />
+            <span>
+              Temp {roleDisplayName(temporaryAccess.role)} ·{' '}
+              {remainingTimeLabel(temporaryAccess.expires_at, nowMs)}
+            </span>
+          </button>
+        )}
         <div ref={accountRef} className="topbar-menu-anchor">
           <button
             type="button"
@@ -286,6 +326,12 @@ export default function TopBar({ onOpenNavigation }) {
                   <span className="topbar-account-email" title={user?.email}>
                     {user?.email}
                   </span>
+                  {temporaryAccess && (
+                    <span className="topbar-account-temp-note">
+                      Temporary {roleDisplayName(temporaryAccess.role)} ·{' '}
+                      {remainingTimeLabel(temporaryAccess.expires_at, nowMs)}
+                    </span>
+                  )}
                 </div>
               </div>
               <div className="account-menu-links">

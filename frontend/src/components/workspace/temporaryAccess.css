@@ -1,0 +1,251 @@
+#root .temp-access-panel {
+  --jit-bg: #151e28;
+  --jit-surface: #1b2633;
+  --jit-line: #2e3e4f;
+  --jit-fg: #e7eff8;
+  --jit-muted: #9eb0c3;
+  --jit-accent: #60a5fa;
+  --jit-accent-bg: #1e3a5f55;
+  --jit-warn: #fbbf24;
+  --jit-warn-bg: #f59e0b1f;
+  --jit-danger: #f87171;
+  --jit-danger-bg: #ef444424;
+  --jit-ok: #34d399;
+  --jit-ok-bg: #10b98124;
+
+  display: grid;
+  gap: 16px;
+  padding: 20px;
+  border-radius: 16px;
+  border: 1px solid var(--jit-line);
+  background: var(--jit-bg);
+  color: var(--jit-fg);
+}
+
+[data-theme='light'] #root .temp-access-panel {
+  --jit-bg: #ffffff;
+  --jit-surface: #f7f9fc;
+  --jit-line: #dbe3ee;
+  --jit-fg: #142233;
+  --jit-muted: #52657a;
+  --jit-accent: #1d4ed8;
+  --jit-accent-bg: #dbeafe;
+  --jit-warn: #92400e;
+  --jit-warn-bg: #fef3c7;
+  --jit-danger: #b91c1c;
+  --jit-danger-bg: #fee2e2;
+  --jit-ok: #047857;
+  --jit-ok-bg: #d1fae5;
+}
+
+#root .temp-access-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#root .temp-access-header h2 {
+  margin: 4px 0 4px;
+  font-size: 1.05rem;
+  color: var(--jit-fg);
+}
+
+#root .temp-access-header p {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--jit-muted);
+}
+
+#root .temp-access-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--jit-line);
+  background: var(--jit-warn-bg);
+  color: var(--jit-warn);
+  font-size: 0.84rem;
+}
+
+#root .temp-access-banner.is-pending {
+  background: var(--jit-accent-bg);
+  color: var(--jit-accent);
+}
+
+#root .temp-access-form {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border-radius: 12px;
+  border: 1px solid var(--jit-line);
+  background: var(--jit-surface);
+}
+
+#root .temp-access-durations {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+#root .temp-access-duration-btn {
+  padding: 6px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--jit-line);
+  background: var(--jit-bg);
+  color: var(--jit-fg);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+#root .temp-access-duration-btn.is-selected {
+  border-color: var(--jit-accent);
+  background: var(--jit-accent-bg);
+  color: var(--jit-accent);
+  font-weight: 600;
+}
+
+#root .temp-access-reason {
+  width: 100%;
+  min-height: 68px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--jit-line);
+  background: var(--jit-bg);
+  color: var(--jit-fg);
+  font-size: 0.84rem;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+#root .temp-access-submit {
+  justify-self: start;
+  padding: 8px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--jit-accent);
+  background: var(--jit-accent-bg);
+  color: var(--jit-accent);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .temp-access-submit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+#root .temp-access-group {
+  display: grid;
+  gap: 10px;
+}
+
+#root .temp-access-group h3 {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--jit-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+#root .temp-access-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--jit-line);
+  background: var(--jit-surface);
+}
+
+#root .temp-access-item-copy {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+}
+
+#root .temp-access-item-copy strong {
+  font-size: 0.88rem;
+  color: var(--jit-fg);
+}
+
+#root .temp-access-item-copy span {
+  font-size: 0.78rem;
+  color: var(--jit-muted);
+}
+
+#root .temp-access-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#root .temp-access-btn {
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid var(--jit-line);
+  background: var(--jit-bg);
+  color: var(--jit-fg);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#root .temp-access-btn.is-approve {
+  border-color: var(--jit-ok);
+  background: var(--jit-ok-bg);
+  color: var(--jit-ok);
+}
+
+#root .temp-access-btn.is-reject,
+#root .temp-access-btn.is-revoke {
+  border-color: var(--jit-danger);
+  background: var(--jit-danger-bg);
+  color: var(--jit-danger);
+}
+
+#root .temp-access-status-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: capitalize;
+  border: 1px solid var(--jit-line);
+  color: var(--jit-muted);
+}
+
+#root .temp-access-status-pill.is-active {
+  color: var(--jit-warn);
+  background: var(--jit-warn-bg);
+  border-color: transparent;
+}
+
+#root .temp-access-status-pill.is-pending {
+  color: var(--jit-accent);
+  background: var(--jit-accent-bg);
+  border-color: transparent;
+}
+
+#root .temp-access-feedback {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--jit-ok);
+}
+
+#root .temp-access-error {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--jit-danger);
+}
+
+#root .temp-access-empty {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--jit-muted);
+}

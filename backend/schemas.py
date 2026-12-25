@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
@@ -195,6 +196,14 @@ class LoginRequest(RequestModel):
         return value
 
 
+class ActiveTemporaryAccessResponse(BaseModel):
+    grant_id: str
+    base_role: Literal["viewer", "editor"]
+    role: Literal["editor", "admin"]
+    expires_at: datetime
+    duration_minutes: int
+
+
 class UserResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -211,6 +220,7 @@ class UserResponse(BaseModel):
     role: EffectiveRole
     tenant_id: str
     capabilities: AccountCapabilities
+    temporary_access: ActiveTemporaryAccessResponse | None = None
 
 
 PROFILE_IMAGE_MAX_BYTES = 200 * 1024
@@ -273,7 +283,91 @@ class WorkspaceMemberResponse(BaseModel):
     full_name: str
     email: str
     role: Literal["owner", "admin", "editor", "viewer"]
+    temporary_access: ActiveTemporaryAccessResponse | None = None
 
 
 class AuthResponse(BaseModel):
     user: UserResponse
+
+
+class TemporaryRoleRequestCreate(RequestModel):
+    requested_role: Literal["owner", "admin", "editor", "viewer"]
+    duration_minutes: int = Field(ge=5, le=1440)
+    reason: str = Field(min_length=3, max_length=300)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def clean_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class TemporaryRoleDecisionRequest(RequestModel):
+    note: str | None = Field(default=None, max_length=300)
+
+    @field_validator("note", mode="before")
+    @classmethod
+    def clean_note(cls, value: object) -> object:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            return cleaned or None
+        return value
+
+
+class TemporaryRoleDirectGrantRequest(RequestModel):
+    member_id: str = Field(min_length=1, max_length=36)
+    requested_role: Literal["owner", "admin", "editor", "viewer"]
+    duration_minutes: int = Field(ge=5, le=1440)
+    reason: str = Field(min_length=3, max_length=300)
+
+    @field_validator("reason", mode="before")
+    @classmethod
+    def clean_reason(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
+class TemporaryRoleGrantResponse(BaseModel):
+    id: str
+    user_id: str
+    member_name: str
+    member_email: str
+    base_role: Literal["viewer", "editor"]
+    requested_role: Literal["editor", "admin"]
+    status: Literal["pending", "active", "rejected", "revoked", "expired"]
+    duration_minutes: int
+    reason: str
+    decision_note: str | None = None
+    requested_at: datetime
+    decided_by_user_id: str | None = None
+    decided_by_name: str | None = None
+    decided_at: datetime | None = None
+    expires_at: datetime | None = None
+    revoked_by_user_id: str | None = None
+    revoked_by_name: str | None = None
+    revoked_at: datetime | None = None
+
+
+class TemporaryRoleAuditLogResponse(BaseModel):
+    id: str
+    grant_id: str
+    target_user_id: str
+    target_name: str | None = None
+    actor_user_id: str | None = None
+    actor_name: str | None = None
+    event: Literal["requested", "approved", "rejected", "revoked", "expired"]
+    from_role: str
+    to_role: str
+    duration_minutes: int
+    note: str | None = None
+    created_at: datetime
+
+
+class TemporaryRoleListResponse(BaseModel):
+    items: list[TemporaryRoleGrantResponse]
+    audit_logs: list[TemporaryRoleAuditLogResponse] = Field(default_factory=list)
+    eligible_target_role: Literal["editor", "admin"] | None = None
+    can_approve_editor: bool = False
+    can_approve_admin: bool = False

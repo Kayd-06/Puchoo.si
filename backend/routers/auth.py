@@ -6,13 +6,13 @@ from datetime import datetime, timedelta
 from typing import NoReturn
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from sqlalchemy import case, select, update
+from sqlalchemy import case, desc, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 
 from backend import emailer
-from backend.authorization import capabilities_for, effective_role, tenant_id_for
+from backend.authorization import base_role, capabilities_for, effective_role, tenant_id_for
 from backend.config import settings
 from backend.workspace_repository import WorkspaceRepository
 from backend.database import get_db
@@ -24,10 +24,23 @@ from backend.models import (
     LoginChallenge,
     PasswordResetCode,
     Tenant,
+    TemporaryRoleAuditLog,
+    TemporaryRoleGrant,
     TenantMembership,
     User,
 )
 from backend.notifications import create_notification
+from backend.temporary_roles import (
+    active_temporary_grant,
+    approve_temporary_access,
+    create_temporary_access_request,
+    direct_grant_temporary_access,
+    eligible_target_role,
+    expire_stale_grants,
+    reject_temporary_access,
+    revoke_member_temporary_grants,
+    revoke_temporary_access,
+)
 from backend.rate_limit import authenticated_limiter, limiter, public_limiter
 from backend.schemas import (
     AuthResponse,
@@ -45,6 +58,13 @@ from backend.schemas import (
     SignupRequest,
     UserResponse,
     VerifyLoginRequest,
+    ActiveTemporaryAccessResponse,
+    TemporaryRoleAuditLogResponse,
+    TemporaryRoleDecisionRequest,
+    TemporaryRoleDirectGrantRequest,
+    TemporaryRoleGrantResponse,
+    TemporaryRoleListResponse,
+    TemporaryRoleRequestCreate,
     WorkspaceMemberResponse,
     WorkspaceMemberRoleRequest,
 )
@@ -90,6 +110,19 @@ RESEND_LIMIT_ERROR = "Too many codes were sent. Check your email for the latest 
 INVITE_TTL = timedelta(days=7)
 
 
+def _active_temp_response(user: User) -> ActiveTemporaryAccessResponse | None:
+    grant = active_temporary_grant(user)
+    if grant is None or grant.expires_at is None:
+        return None
+    return ActiveTemporaryAccessResponse(
+        grant_id=grant.id,
+        base_role=grant.base_role,
+        role=grant.requested_role,
+        expires_at=as_utc(grant.expires_at),
+        duration_minutes=grant.duration_minutes,
+    )
+
+
 def _user_response(user: User) -> UserResponse:
     return UserResponse(
         id=user.id,
@@ -105,6 +138,7 @@ def _user_response(user: User) -> UserResponse:
         role=effective_role(user),
         tenant_id=tenant_id_for(user),
         capabilities=capabilities_for(user),
+        temporary_access=_active_temp_response(user),
     )
 
 
@@ -119,6 +153,7 @@ def _workspace_member_response(user: User, tenant_id: str) -> WorkspaceMemberRes
         full_name=user.full_name,
         email=user.email,
         role="owner" if user.id == tenant_id else user.workspace_role,
+        temporary_access=None if user.id == tenant_id else _active_temp_response(user),
     )
 
 
@@ -218,6 +253,8 @@ def current_user(
         record.token_hash = hash_token(renewed_token)
         db.commit()
         set_session_cookie(response, renewed_token)
+    if expire_stale_grants(db, user_id=record.user.id, tenant_id=tenant_id_for(record.user), now=now):
+        db.commit()
     return record.user
 
 
@@ -434,6 +471,13 @@ def update_workspace_member_role(
     )
     if membership is not None:
         membership.role = body.role
+    revoke_member_temporary_grants(
+        db,
+        tenant_id,
+        member.id,
+        actor_user_id=user.id,
+        note="Permanent workspace role updated.",
+    )
     db.commit()
     return _workspace_member_response(member, tenant_id)
 
@@ -493,6 +537,13 @@ def remove_workspace_member(
         raise HTTPException(status_code=403, detail="Only the workspace owner can remove admins.")
     now = utcnow()
     _revoke_sessions_and_challenges(db, member.id, now)
+    revoke_member_temporary_grants(
+        db,
+        tenant_id,
+        member.id,
+        actor_user_id=user.id,
+        note="Member removed from workspace.",
+    )
     # The removed member still knows the shared codes; retire all of them
     # so they (or anyone they forwarded them to) cannot rejoin.
     for invite in db.scalars(
@@ -990,3 +1041,200 @@ def update_profile_image(
     db.commit()
     db.refresh(user)
     return _user_response(user)
+
+
+def _serialize_temporary_grant(
+    grant: TemporaryRoleGrant,
+    users_by_id: dict[str, User],
+) -> TemporaryRoleGrantResponse:
+    target = users_by_id.get(grant.user_id)
+    decider = users_by_id.get(grant.decided_by_user_id) if grant.decided_by_user_id else None
+    revoker = users_by_id.get(grant.revoked_by_user_id) if grant.revoked_by_user_id else None
+    return TemporaryRoleGrantResponse(
+        id=grant.id,
+        user_id=grant.user_id,
+        member_name=target.full_name if target else "Unknown member",
+        member_email=target.email if target else "",
+        base_role=grant.base_role,
+        requested_role=grant.requested_role,
+        status=grant.status,
+        duration_minutes=grant.duration_minutes,
+        reason=grant.reason,
+        decision_note=grant.decision_note,
+        requested_at=as_utc(grant.requested_at),
+        decided_by_user_id=grant.decided_by_user_id,
+        decided_by_name=decider.full_name if decider else None,
+        decided_at=as_utc(grant.decided_at) if grant.decided_at else None,
+        expires_at=as_utc(grant.expires_at) if grant.expires_at else None,
+        revoked_by_user_id=grant.revoked_by_user_id,
+        revoked_by_name=revoker.full_name if revoker else None,
+        revoked_at=as_utc(grant.revoked_at) if grant.revoked_at else None,
+    )
+
+
+def _users_lookup(db: Session, user_ids: set[str]) -> dict[str, User]:
+    clean_ids = [uid for uid in user_ids if uid]
+    if not clean_ids:
+        return {}
+    rows = db.scalars(select(User).where(User.id.in_(clean_ids))).all()
+    return {row.id: row for row in rows}
+
+
+@router.get("/workspace/temporary-access", response_model=TemporaryRoleListResponse)
+def list_temporary_access(
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> TemporaryRoleListResponse:
+    tenant_id = tenant_id_for(user)
+    if expire_stale_grants(db, tenant_id=tenant_id):
+        db.commit()
+
+    permanent = base_role(user)
+    can_approve_editor = permanent in {"owner", "admin"} and user.workspace_type != "personal"
+    can_approve_admin = permanent == "owner" and user.workspace_type != "personal"
+    can_view_all = can_approve_editor
+
+    status_rank = case(
+        (TemporaryRoleGrant.status == "pending", 0),
+        (TemporaryRoleGrant.status == "active", 1),
+        else_=2,
+    )
+    stmt = select(TemporaryRoleGrant).where(TemporaryRoleGrant.tenant_id == tenant_id)
+    if not can_view_all:
+        stmt = stmt.where(TemporaryRoleGrant.user_id == user.id)
+    grants = db.scalars(
+        stmt.order_by(status_rank, desc(TemporaryRoleGrant.requested_at)).limit(100)
+    ).all()
+
+    audit_stmt = select(TemporaryRoleAuditLog).where(TemporaryRoleAuditLog.tenant_id == tenant_id)
+    if not can_view_all:
+        audit_stmt = audit_stmt.where(TemporaryRoleAuditLog.target_user_id == user.id)
+    audits = db.scalars(
+        audit_stmt.order_by(desc(TemporaryRoleAuditLog.created_at)).limit(50)
+    ).all()
+
+    needed_ids: set[str] = set()
+    for grant in grants:
+        needed_ids.add(grant.user_id)
+        if grant.decided_by_user_id:
+            needed_ids.add(grant.decided_by_user_id)
+        if grant.revoked_by_user_id:
+            needed_ids.add(grant.revoked_by_user_id)
+    for audit in audits:
+        needed_ids.add(audit.target_user_id)
+        if audit.actor_user_id:
+            needed_ids.add(audit.actor_user_id)
+    users_by_id = _users_lookup(db, needed_ids)
+
+    return TemporaryRoleListResponse(
+        items=[_serialize_temporary_grant(grant, users_by_id) for grant in grants],
+        audit_logs=[
+            TemporaryRoleAuditLogResponse(
+                id=entry.id,
+                grant_id=entry.grant_id,
+                target_user_id=entry.target_user_id,
+                target_name=users_by_id[entry.target_user_id].full_name if entry.target_user_id in users_by_id else None,
+                actor_user_id=entry.actor_user_id,
+                actor_name=users_by_id[entry.actor_user_id].full_name if entry.actor_user_id and entry.actor_user_id in users_by_id else None,
+                event=entry.event,
+                from_role=entry.from_role,
+                to_role=entry.to_role,
+                duration_minutes=entry.duration_minutes,
+                note=entry.note,
+                created_at=as_utc(entry.created_at),
+            )
+            for entry in audits
+        ],
+        eligible_target_role=eligible_target_role(user),
+        can_approve_editor=can_approve_editor,
+        can_approve_admin=can_approve_admin,
+    )
+
+
+@router.post("/workspace/temporary-access/requests", response_model=TemporaryRoleGrantResponse, status_code=201)
+def request_temporary_access(
+    body: TemporaryRoleRequestCreate,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> TemporaryRoleGrantResponse:
+    enforce_csrf(request)
+    _rate_limit("temporary-access-request", request, user.id)
+    grant = create_temporary_access_request(
+        db,
+        user,
+        requested_role=body.requested_role,
+        duration_minutes=body.duration_minutes,
+        reason=body.reason,
+    )
+    users_by_id = _users_lookup(db, {grant.user_id})
+    return _serialize_temporary_grant(grant, users_by_id)
+
+
+@router.post("/workspace/temporary-access/grant", response_model=TemporaryRoleGrantResponse, status_code=201)
+def grant_temporary_access(
+    body: TemporaryRoleDirectGrantRequest,
+    request: Request,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> TemporaryRoleGrantResponse:
+    enforce_csrf(request)
+    _rate_limit("temporary-access-decision", request, user.id)
+    grant = direct_grant_temporary_access(
+        db,
+        user,
+        member_id=body.member_id,
+        requested_role=body.requested_role,
+        duration_minutes=body.duration_minutes,
+        reason=body.reason,
+    )
+    users_by_id = _users_lookup(db, {grant.user_id, user.id})
+    return _serialize_temporary_grant(grant, users_by_id)
+
+
+@router.post("/workspace/temporary-access/{grant_id}/approve", response_model=TemporaryRoleGrantResponse)
+def approve_temporary_access_endpoint(
+    grant_id: str,
+    request: Request,
+    body: TemporaryRoleDecisionRequest | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> TemporaryRoleGrantResponse:
+    enforce_csrf(request)
+    _rate_limit("temporary-access-decision", request, user.id)
+    grant = approve_temporary_access(db, user, grant_id, note=body.note if body else None)
+    users_by_id = _users_lookup(db, {grant.user_id, user.id})
+    return _serialize_temporary_grant(grant, users_by_id)
+
+
+@router.post("/workspace/temporary-access/{grant_id}/reject", response_model=TemporaryRoleGrantResponse)
+def reject_temporary_access_endpoint(
+    grant_id: str,
+    request: Request,
+    body: TemporaryRoleDecisionRequest | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> TemporaryRoleGrantResponse:
+    enforce_csrf(request)
+    _rate_limit("temporary-access-decision", request, user.id)
+    grant = reject_temporary_access(db, user, grant_id, note=body.note if body else None)
+    users_by_id = _users_lookup(db, {grant.user_id, user.id})
+    return _serialize_temporary_grant(grant, users_by_id)
+
+
+@router.post("/workspace/temporary-access/{grant_id}/revoke", response_model=TemporaryRoleGrantResponse)
+def revoke_temporary_access_endpoint(
+    grant_id: str,
+    request: Request,
+    body: TemporaryRoleDecisionRequest | None = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+) -> TemporaryRoleGrantResponse:
+    enforce_csrf(request)
+    _rate_limit("temporary-access-decision", request, user.id)
+    grant = revoke_temporary_access(db, user, grant_id, note=body.note if body else None)
+    users_by_id = _users_lookup(
+        db,
+        {grant.user_id, grant.decided_by_user_id or "", grant.revoked_by_user_id or ""},
+    )
+    return _serialize_temporary_grant(grant, users_by_id)
