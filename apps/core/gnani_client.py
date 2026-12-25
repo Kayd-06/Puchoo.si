@@ -12,15 +12,30 @@ from dataclasses import dataclass
 from functools import lru_cache
 from struct import unpack_from
 
+from apps.core.indian_languages import GNANI_VOICE_LANGUAGE_CODES, normalize_language_code
+
 
 DEFAULT_ENDPOINT = "https://api.vachana.ai/stt/v3"
 DEFAULT_TTS_ENDPOINT = "https://api.vachana.ai/api/v1/tts/inference"
 DEFAULT_LANGUAGE_CODE = "en-IN"
 MAX_TTS_TEXT_CHARS = 2000
-SUPPORTED_LANGUAGE_CODES = frozenset({
-    "bn-IN", "en-IN", "gu-IN", "hi-IN", "kn-IN",
-    "ml-IN", "mr-IN", "pa-IN", "ta-IN", "te-IN",
-})
+# Gnani Prisma (speech-to-text) and Timbre (text-to-speech) both support exactly
+# these ten languages. Other Indian languages, such as Odia or Urdu, can still be
+# used for typed questions through Sarvam translation, but not for voice.
+SUPPORTED_LANGUAGE_CODES = GNANI_VOICE_LANGUAGE_CODES
+
+
+def speech_language_or_fallback(language_code: str | None, fallback: str = DEFAULT_LANGUAGE_CODE) -> str:
+    """Return a Gnani voice language, or ``fallback`` for text-only languages.
+
+    Odia, Urdu, Assamese and the other Sarvam-only languages have no Gnani
+    voice, so read-aloud audio falls back to English instead of failing.
+    """
+
+    normalized = normalize_language_code(language_code)
+    if normalized in SUPPORTED_LANGUAGE_CODES:
+        return normalized
+    return fallback
 
 
 _SAFE_AUDIO_SUFFIXES = frozenset({".wav", ".ogg", ".mp3", ".m4a", ".mp4", ".flac", ".aac"})
