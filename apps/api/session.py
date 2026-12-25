@@ -498,7 +498,7 @@ class SessionManager:
                 raise ValueError("Server connections are reconnected, not re-uploaded")
             previous["file"] = self._managed_file(workspace)
             updated = {key: value for key, value in workspace.items()
-                       if key not in SAFE_METADATA_KEYS and key != "connect_args"}
+                       if (key not in SAFE_METADATA_KEYS or key == "semantic_config") and key != "connect_args"}
             updated.update(
                 database_uri=new_uri,
                 source_ref=new_path,
@@ -653,6 +653,38 @@ class SessionManager:
             **self.DEFAULT_GUARDRAILS,
             **self.workspace_guardrails.get(workspace_id, {}),
         }
+
+    @serialized
+    def get_semantic_config(self, workspace_id: str):
+        """Return the validated workspace semantic layer configuration."""
+        from apps.core.semantic_layer import WorkspaceSemanticConfig
+
+        workspace = self.workspaces.get(workspace_id)
+        if not workspace:
+            return WorkspaceSemanticConfig()
+        raw = workspace.get("semantic_config")
+        if not raw:
+            return WorkspaceSemanticConfig()
+        try:
+            return WorkspaceSemanticConfig.from_dict(raw)
+        except ValueError:
+            logger.warning("invalid_workspace_semantic_config workspace_id=%s", workspace_id)
+            return WorkspaceSemanticConfig()
+
+    @serialized
+    def set_semantic_config(self, workspace_id: str, config: Any) -> Dict[str, Any]:
+        """Validate and durably persist a workspace's semantic layer configuration."""
+        from apps.core.semantic_layer import WorkspaceSemanticConfig
+
+        validated = WorkspaceSemanticConfig.from_dict(config)
+        serialized_config = validated.to_dict()
+        with self._edit(workspace_id):
+            workspace = self.workspaces.get(workspace_id)
+            if not workspace:
+                raise ValueError("Workspace not found")
+            workspace["semantic_config"] = serialized_config
+        return serialized_config
+
 
 # One singleton/owner per API process; run one API worker.
 session_manager = SessionManager()
