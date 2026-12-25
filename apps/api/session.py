@@ -48,6 +48,8 @@ class SessionManager:
             **saved["profile"],
         }
         self.schema_snapshots: Dict[str, str] = {}
+        # schema key -> (tenant, variant, generation) for snapshots stored via set_schema
+        self._schema_stamps: Dict[str, tuple] = {}
         # Stores active proposal per workspace to avoid stale references
         self.active_proposals: Dict[str, Dict[str, Any]] = {}
         self._init_refresh_state()
@@ -155,7 +157,7 @@ class SessionManager:
                     self.workspaces.pop(workspace_id, None)
                     self.workspace_guardrails.pop(workspace_id, None)
                     self.query_history.pop(workspace_id, None)
-                    self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+                    self._drop_schema(workspace_id)
                     self.active_proposals.pop(workspace_id, None)
             for workspace in workspaces:
                 workspace_id = workspace["id"]
@@ -170,14 +172,64 @@ class SessionManager:
             self._tenant_refreshed_at[tenant_id] = self._clock()
             return [dict(workspace) for workspace in workspaces]
 
+    def _schema_tenant(self, workspace_id) -> str:
+        workspace = self.workspaces.get(workspace_id) or {}
+        return str(workspace.get("owner_user_id") or "")
+
+    @staticmethod
+    def _schema_variant() -> str:
+        """Settings that change the snapshot text are part of the cache key."""
+        from apps.core.data_privacy import schema_value_hints_enabled
+        return "hints" if schema_value_hints_enabled() else "nohints"
+
     @serialized
     def get_schema(self, workspace_id):
-        return self.schema_snapshots.get(f"schema_{workspace_id}")
+        key = f"schema_{workspace_id}"
+        stored = self.schema_snapshots.get(key)
+        if stored is None:
+            return None
+        from apps.core.cache import cache_enabled, query_schema_cache
+        if not cache_enabled():
+            return stored
+        tenant_id = self._schema_tenant(workspace_id)
+        fresh = query_schema_cache.get_schema(tenant_id, workspace_id, variant=self._schema_variant())
+        if fresh is not None:
+            return fresh
+        stamp = self._schema_stamps.get(key)
+        if stamp is not None and stamp[2] == query_schema_cache.generation(tenant_id, workspace_id):
+            # Stored through this cache, same data version, but the entry expired.
+            self.schema_snapshots.pop(key, None)
+            self._schema_stamps.pop(key, None)
+            return None
+        # Written straight into schema_snapshots (legacy path): keep serving it.
+        return stored
 
     @serialized
     def set_schema(self, workspace_id, schema):
-        if workspace_id in self.workspaces:
-            self.schema_snapshots[f"schema_{workspace_id}"] = schema
+        if workspace_id not in self.workspaces:
+            return
+        key = f"schema_{workspace_id}"
+        from apps.core.cache import cache_enabled, query_schema_cache
+        previous = self.get_schema(workspace_id) if cache_enabled() else None
+        self.schema_snapshots[key] = schema
+        if not cache_enabled():
+            return
+        tenant_id = self._schema_tenant(workspace_id)
+        if previous is not None and previous != schema:
+            # A refresh found a different schema (for example a live server
+            # database changed outside Puchoo.si): older answers are stale.
+            query_schema_cache.invalidate_workspace(workspace_id, tenant_id)
+        variant = self._schema_variant()
+        query_schema_cache.set_schema(tenant_id, workspace_id, schema, variant=variant)
+        self._schema_stamps[key] = (tenant_id, variant, query_schema_cache.generation(tenant_id, workspace_id))
+
+    def _drop_schema(self, workspace_id) -> None:
+        """Forget a workspace's cached schema and answers after its data changed."""
+        from apps.core.cache import query_schema_cache
+        self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+        # Managers built without __init__ (tests) may not carry the stamp map.
+        getattr(self, "_schema_stamps", {}).pop(f"schema_{workspace_id}", None)
+        query_schema_cache.invalidate_workspace(workspace_id, self._schema_tenant(workspace_id) or None)
 
     @serialized
     def get_history(self, workspace_id):
@@ -291,7 +343,7 @@ class SessionManager:
             self._invalidate_tenant_refresh(removed.get("owner_user_id") if removed else None)
             self.workspace_guardrails.pop(workspace_id, None)
             self.query_history.pop(workspace_id, None)
-            self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+            self._drop_schema(workspace_id)
             self.active_proposals.pop(workspace_id, None)
         uri = removed.get("database_uri") if isinstance(removed, dict) else None
         try:
@@ -342,7 +394,7 @@ class SessionManager:
         with self._edit(workspace_id, action):
             if workspace_id not in self.workspaces:
                 raise ValueError("Workspace was removed")
-            self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+            self._drop_schema(workspace_id)
             self.active_proposals.pop(workspace_id, None)
             self._invalidate_tenant_refresh(tenant_id)
         try:
@@ -407,7 +459,7 @@ class SessionManager:
             self.workspace_guardrails.pop(source_id, None)
             self.query_history.pop(source_id, None)
             for workspace_id in (source_id, target_id):
-                self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+                self._drop_schema(workspace_id)
                 self.active_proposals.pop(workspace_id, None)
             self._invalidate_tenant_refresh(tenant_id)
         try:
@@ -507,7 +559,7 @@ class SessionManager:
                 availability="available",
             )
             self.workspaces[workspace_id] = updated
-            self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+            self._drop_schema(workspace_id)
             self.active_proposals.pop(workspace_id, None)
             self._invalidate_tenant_refresh(tenant_id)
         try:
@@ -556,7 +608,7 @@ class SessionManager:
             self.workspaces.pop(workspace_id, None)
             self.workspace_guardrails.pop(workspace_id, None)
             self.query_history.pop(workspace_id, None)
-            self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+            self._drop_schema(workspace_id)
             self.active_proposals.pop(workspace_id, None)
         self._invalidate_tenant_refresh(tenant_id)
         self.save()
