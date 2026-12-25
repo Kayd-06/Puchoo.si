@@ -14,6 +14,7 @@ from backend.config import settings
 from backend.csrf import CSRFCookieMiddleware
 from backend.database import init_db
 from backend.routers.auth import router as auth_router
+from backend.routers.reminders import router as reminders_router
 from apps.core.data_privacy import install_log_redaction
 
 # Scrub log records before any handler (uvicorn, Render) can print them.
@@ -82,6 +83,7 @@ def create_app(*, include_product: bool = True) -> FastAPI:
     )
     app.add_middleware(CSRFCookieMiddleware)
     app.include_router(auth_router, prefix="/api/v1")
+    app.include_router(reminders_router, prefix="/api/v1")
 
     if include_product:
         app.add_middleware(SessionMiddleware, secret_key=settings.session_secret, same_site="lax", https_only=settings.cookie_secure)
