@@ -514,3 +514,41 @@ def test_disable_switch_restores_uncached_behaviour(env, monkeypatch):
     client.get(f"/api/workspaces/{workspace_id}/schema")
     # With the cache off, the existing session schema snapshot still applies.
     assert len(env.schema_reads) == reads + 1
+
+
+def test_approvals_prepared_before_the_first_run_each_execute(env):
+    """Separate approvals of the same question made before any answer existed all run."""
+
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    client = env.client
+    workspace_id = _upload(client, "sales", SALES_A)
+    proposals = []
+    for _ in range(4):
+        response = client.post(
+            f"/api/query/{workspace_id}/generate",
+            json={"question": "Show total amount per region"},
+            headers=csrf_headers(client),
+        )
+        assert response.status_code == 200, response.text
+        proposals.append(response.json())
+    barrier = Barrier(4, timeout=10)
+
+    def approve(proposal):
+        barrier.wait()
+        return client.post(
+            f"/api/query/{workspace_id}/pending/{proposal['pending_id']}/approve",
+            json={"sql_hash": proposal["sql_hash"]},
+            headers=csrf_headers(client),
+        )
+
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        responses = list(pool.map(approve, proposals))
+    assert [response.status_code for response in responses] == [200] * 4
+    assert len(env.executions) == 4
+
+    # A genuinely repeated question asked after the answers exist is served from cache.
+    repeated = _ask(client, workspace_id)
+    assert repeated["answer"]["record"]["cache_hit"] is True
+    assert len(env.executions) == 4

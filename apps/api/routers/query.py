@@ -369,6 +369,19 @@ def _remember_proposal(scope: dict[str, Any], generation: int, proposal: Dict[st
     )
 
 
+def _pending_created_after(pending: Any, stored_at: object) -> bool:
+    """True when the approval request was created after the cached answer was stored."""
+
+    if not isinstance(stored_at, (int, float)):
+        return False
+    created = getattr(pending, "created_at", None)
+    if not isinstance(created, datetime):
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created.timestamp() > float(stored_at)
+
+
 def _workspace_executor(workspace: Dict[str, Any], controls: Dict[str, Any]) -> ReadOnlyExecutor:
     """Executor for one workspace, with the guardrail bound to its live schema."""
 
@@ -837,7 +850,12 @@ def approve_pending_query(
         answer_key = query_schema_cache.query_key("answer", **answer_scope) + "|" + pending.sql_hash
         candidate = query_schema_cache.get_query(answer_key)
         if isinstance(candidate, dict) and isinstance(candidate.get("record"), dict):
-            cached_answer = candidate
+            # Only reuse an answer that already existed when this approval
+            # request was created. Separate approvals that were all prepared
+            # before the first run (for example approved at the same moment)
+            # each run on the database, exactly as they did before caching.
+            if _pending_created_after(pending, candidate.get("stored_at")):
+                cached_answer = candidate
 
 
     try:
@@ -1044,7 +1062,11 @@ def approve_pending_query(
             cacheable.pop("presentation", None)
             query_schema_cache.set_query(
                 answer_key,
-                {"record": cacheable, "presentation": deepcopy(presentation_data)},
+                {
+                    "record": cacheable,
+                    "presentation": deepcopy(presentation_data),
+                    "stored_at": datetime.now(timezone.utc).timestamp(),
+                },
                 tenant_id=answer_scope["tenant_id"],
                 workspace_id=workspace_id,
                 generation=answer_generation,
