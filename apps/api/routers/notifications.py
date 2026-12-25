@@ -18,7 +18,7 @@ from backend.config import settings
 from backend.database import get_db
 from backend.models import Notification, TenantMembership
 from backend.routers.auth import current_user, _active_session
-from backend.authorization import tenant_id_for, effective_role
+from backend.authorization import base_role, tenant_id_for, effective_role
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
 STREAM_POLL_SECONDS = 3
@@ -153,7 +153,7 @@ def _stream_authorized(raw_token, user_id, tenant_id, role):
                     TenantMembership.tenant_id == tenant_id,
                 )
             )
-            return membership is not None and membership.role == role
+            return membership is not None and membership.role == base_role(user)
     except SQLAlchemyError:
         return False  # Fail closed; no event or raw DB exception reaches the client.
 

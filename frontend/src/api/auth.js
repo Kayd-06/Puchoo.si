@@ -127,3 +127,37 @@ export function updateProfileImage(imageUrl) {
 export function logout() {
   return api('/api/v1/auth/logout', { method: 'POST' });
 }
+
+export function listTemporaryAccess() {
+  return api('/api/v1/auth/workspace/temporary-access');
+}
+export function requestTemporaryAccess(payload) {
+  return api('/api/v1/auth/workspace/temporary-access/requests', {
+    method: 'POST',
+    body: payload,
+  });
+}
+export function approveTemporaryAccess(grantId, note) {
+  return api(`/api/v1/auth/workspace/temporary-access/${grantId}/approve`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  });
+}
+export function rejectTemporaryAccess(grantId, note) {
+  return api(`/api/v1/auth/workspace/temporary-access/${grantId}/reject`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  });
+}
+export function revokeTemporaryAccess(grantId, note) {
+  return api(`/api/v1/auth/workspace/temporary-access/${grantId}/revoke`, {
+    method: 'POST',
+    body: note ? { note } : {},
+  });
+}
+export function grantTemporaryAccess(payload) {
+  return api('/api/v1/auth/workspace/temporary-access/grant', {
+    method: 'POST',
+    body: payload,
+  });
+}

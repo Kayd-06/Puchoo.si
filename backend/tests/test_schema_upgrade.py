@@ -38,7 +38,7 @@ def test_init_db_upgrades_stale_invite_schema_and_removes_recovery_codes(tmp_pat
     user_columns = {column["name"] for column in inspector.get_columns("users")}
     assert "image_url" in user_columns
     with database.engine.connect() as connection:
-        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20261121_0018"
+        assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20261225_0019"
     assert {"tenants", "tenant_memberships", "workspace_records", "workspace_guardrails", "workspace_history_records"}.issubset(
         set(inspector.get_table_names())
     )
@@ -89,3 +89,22 @@ def test_migration_0015_is_reversible_and_sets_created_at_server_default(tmp_pat
     command.upgrade(config, "20261015_0015")
     created = {c["name"]: c for c in inspect(database.engine).get_columns("tenants")}["created_at"]
     assert created["default"] is not None
+
+
+def test_migration_0019_temporary_role_grants_is_reversible(tmp_path):
+    from alembic import command
+
+    database.configure_database("sqlite:///" + (tmp_path / "temp_roles.db").as_posix())
+    database.init_db()
+    tables = set(inspect(database.engine).get_table_names())
+    assert {"temporary_role_grants", "temporary_role_audit_logs"} <= tables
+
+    config = database._alembic_config()
+    command.downgrade(config, "20261121_0018")
+    tables_after_down = set(inspect(database.engine).get_table_names())
+    assert "temporary_role_grants" not in tables_after_down
+    assert "temporary_role_audit_logs" not in tables_after_down
+
+    command.upgrade(config, "20261225_0019")
+    tables_after_up = set(inspect(database.engine).get_table_names())
+    assert {"temporary_role_grants", "temporary_role_audit_logs"} <= tables_after_up
