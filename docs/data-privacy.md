@@ -103,6 +103,20 @@ organization into this company, then deletes the old source the same way as
 queries, cached translations and its conversation memory). Its question
 history is moved to the company. Database (server) connections cannot be moved.
 
+## Notebook and register photo capture
+
+When an owner or admin uses Notebook photo capture on Data sources, the
+uploaded photo (JPEG, PNG, or WEBP) is sent over HTTPS to the configured vision
+provider (Google Gemini by default, controlled by `PUCHOO_VISION_PROVIDER` and
+`GEMINI_API_KEY`) to extract column names and rows. The raw photo is not
+stored on disk or in the database, and nothing is saved during extraction.
+
+Only after the user reviews and edits the extracted table and clicks "Save as
+table" are the confirmed rows converted into a normal workspace table through
+the standard upload pipeline, where the same tenant isolation, role rules, and
+deletion guarantees apply. If no vision provider key is configured, photo
+capture stays disabled and no image leaves the server.
+
 ## Deleting an upload
 
 Only the workspace owner can delete a data source (admins can still upload and

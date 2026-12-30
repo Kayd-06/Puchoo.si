@@ -24,6 +24,14 @@ from apps.core.db_connection import (
 from apps.core import company_files
 from apps.core.company_files import CompanyFileError, CompanyMismatchError
 from apps.core.tally_import import TallyImportError
+from apps.core.photo_capture import (
+    PhotoCaptureConfigError,
+    PhotoCaptureError,
+    PhotoCaptureValidationError,
+    extract_table_from_photo,
+    max_photo_bytes,
+    table_to_csv_bytes,
+)
 from apps.core.workspaces import (
     TALLY_SOURCE_TYPE,
     UploadInspection,
@@ -660,6 +668,119 @@ async def confirm_import(
     except ValueError as exc:
         logger.info("import confirm rejected type=%s", type(exc).__name__)
         raise HTTPException(status_code=400, detail="The uploaded file could not be processed.") from None
+
+
+class PhotoConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(default="", max_length=120)
+    target_workspace_id: str = Field(default="", max_length=120)
+    table_name: str = Field(default="", max_length=63)
+    columns: List[str] = Field(..., min_length=1)
+    rows: List[List[str]] = Field(..., min_length=1)
+
+
+async def _read_photo_upload(file: UploadFile) -> bytes:
+    """Read an uploaded photo with a strict byte ceiling before vision extraction."""
+
+    limit = max_photo_bytes()
+    contents = await file.read(limit + 1)
+    if len(contents) > limit:
+        mb = max(1, round(limit / (1024 * 1024)))
+        raise HTTPException(
+            status_code=413,
+            detail=f"Photo is too large. Upload a JPEG, PNG, or WEBP image under {mb} MB.",
+        )
+    if not contents:
+        raise HTTPException(status_code=400, detail="Choose a photo to extract.")
+    return contents
+
+
+@router.post("/photo/extract")
+async def extract_photo_table(
+    file: UploadFile = File(...),
+    hint: str = Form(""),
+    user=Depends(require_data_manager),
+) -> Dict[str, Any]:
+    """Extract an editable table from a notebook or register photo without saving anything."""
+
+    filename = file.filename or "photo.jpg"
+    contents = await _read_photo_upload(file)
+    try:
+        result = extract_table_from_photo(contents, filename=filename, hint=hint)
+        return result.as_dict()
+    except PhotoCaptureConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except PhotoCaptureValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+    except PhotoCaptureError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+@router.post("/photo/confirm")
+def confirm_photo_table(
+    request: PhotoConfirmRequest,
+    user=Depends(require_data_manager),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Save a reviewed photo table through the normal CSV upload pipeline."""
+
+    target = _company_target(request.target_workspace_id, user)
+    table_label = request.table_name.strip() or "notebook_register"
+    filename = f"{table_label}.csv"
+    try:
+        csv_bytes = table_to_csv_bytes(request.columns, request.rows)
+        if target is not None:
+            tables = _apply_company_change(
+                target,
+                user,
+                lambda workspace: company_files.add_frames(
+                    company_workspace_file(workspace),
+                    tabular_frames(filename, csv_bytes),
+                    base_name=table_label,
+                    label=table_label,
+                    source_file=filename,
+                ),
+            )
+            create_notification(
+                db,
+                user_id=user.id,
+                kind="workspace_uploaded",
+                title="File added",
+                body=f"{table_label} added to {target.get('name', 'your company')}.",
+                resource_id=target["id"],
+            )
+            db.commit()
+            return {
+                **_public_workspace(session_manager.get_workspace(target["id"]) or target),
+                "tables_added": tables,
+            }
+
+        ws_name = request.name.strip() or table_label
+        workspace = create_tabular_workspace(ws_name, filename, csv_bytes, table_name=table_label)
+        ws_dict = workspace.as_dict()
+        ws_dict["owner_user_id"] = _owner_id(user)
+        session_manager.add_workspace(ws_dict)
+        create_notification(
+            db,
+            user_id=user.id,
+            kind="workspace_uploaded",
+            title="Data source added",
+            body=f"{workspace.name} is ready for read-only questions.",
+            resource_id=workspace.id,
+        )
+        db.commit()
+        return _public_workspace(ws_dict)
+    except PhotoCaptureValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+    except UploadLimitError as exc:
+        logger.info("photo confirm rejected by resource limit status=%s", exc.status_code)
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+    except CompanyFileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except ValueError as exc:
+        logger.info("photo confirm rejected type=%s", type(exc).__name__)
+        raise HTTPException(status_code=400, detail="The reviewed table could not be saved.") from None
 
 
 @router.post("/{workspace_id}/reupload")

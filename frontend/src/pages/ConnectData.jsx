@@ -3,6 +3,7 @@ import '../styles/connectTabs.css';
 import { Link } from 'react-router-dom';
 import {
   ArrowUpRight,
+  Camera,
   FileSpreadsheet,
   LoaderCircle,
   Server,
@@ -21,6 +22,7 @@ import BatchImport, {
   MAX_BATCH_FILES,
   TOO_MANY_FILES_MESSAGE,
 } from '../components/connect/BatchImport';
+import PhotoCaptureImport from '../components/connect/PhotoCaptureImport';
 import CompanyPicker, {
   NEW_COMPANY,
   companyOptions,
@@ -94,9 +96,11 @@ export default function ConnectData() {
   });
   const [connecting, setConnecting] = useState(false);
   const [serverError, setServerError] = useState('');
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const [photoReviewing, setPhotoReviewing] = useState(false);
 
   const sourceWord =
-    uploading || connecting
+    uploading || connecting || photoBusy
       ? 'SYNC'
       : createdWorkspace
         ? 'READY'
@@ -404,7 +408,13 @@ export default function ConnectData() {
   };
 
   return (
-    <div className={`connect-page${batchFiles && activeTab === 'upload' ? ' is-batch' : ''}`}>
+    <div
+      className={`connect-page${
+        (batchFiles && activeTab === 'upload') || (photoReviewing && activeTab === 'photo')
+          ? ' is-batch'
+          : ''
+      }`}
+    >
       <section className="connect-stage">
         <header className="connect-stage-header">
           <span>Data sources</span>
@@ -453,9 +463,19 @@ export default function ConnectData() {
                 aria-selected={activeTab === 'upload'}
                 className={activeTab === 'upload' ? 'is-active' : ''}
                 onClick={() => setActiveTab('upload')}
-                disabled={uploading || connecting}
+                disabled={uploading || connecting || photoBusy}
               >
                 <Upload size={15} /> Upload files
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === 'photo'}
+                className={activeTab === 'photo' ? 'is-active' : ''}
+                onClick={() => setActiveTab('photo')}
+                disabled={uploading || connecting || photoBusy}
+              >
+                <Camera size={15} /> Notebook photo
               </button>
               <button
                 type="button"
@@ -463,7 +483,7 @@ export default function ConnectData() {
                 aria-selected={activeTab === 'server'}
                 className={activeTab === 'server' ? 'is-active' : ''}
                 onClick={() => setActiveTab('server')}
-                disabled={uploading || connecting}
+                disabled={uploading || connecting || photoBusy}
               >
                 <Server size={15} /> Connect server
               </button>
@@ -702,6 +722,26 @@ export default function ConnectData() {
                   </p>
                 )}
               </div>
+            ) : activeTab === 'photo' ? (
+              <PhotoCaptureImport
+                companies={companies}
+                initialTarget={target}
+                onBusyChange={setPhotoBusy}
+                onReviewChange={setPhotoReviewing}
+                onSaved={(workspace, { addedToCompany: added }) => {
+                  if (added) {
+                    updateWorkspace(workspace);
+                  } else {
+                    addWorkspace(workspace);
+                  }
+                  setActiveWorkspaceId(workspace.id);
+                  setCreatedWorkspace(workspace);
+                  setUploadedFileCount(1);
+                  setAddedToCompany(Boolean(added));
+                  setImportSummary(null);
+                  setPhotoReviewing(false);
+                }}
+              />
             ) : (
               <form className="connect-server-form" onSubmit={connectServer} noValidate>
                 <div className="connect-server-art">
@@ -802,7 +842,7 @@ export default function ConnectData() {
           </div>
         </div>
         <footer className="connect-stage-footer">
-          <span>CSV · XLSX</span>
+          <span>CSV · XLSX · PHOTO</span>
           <span>Source data is never altered</span>
         </footer>
       </section>
