@@ -20,7 +20,6 @@ if it is missing (for example on a fresh database that was stamped at head).
 """
 
 import logging
-import os
 
 from alembic import op
 
