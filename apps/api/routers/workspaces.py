@@ -24,6 +24,14 @@ from apps.core.db_connection import (
 from apps.core import company_files
 from apps.core.company_files import CompanyFileError, CompanyMismatchError
 from apps.core.tally_import import TallyImportError
+from apps.core.photo_capture import (
+    PhotoCaptureConfigError,
+    PhotoCaptureError,
+    PhotoCaptureValidationError,
+    extract_table_from_photo,
+    max_photo_bytes,
+    table_to_csv_bytes,
+)
 from apps.core.workspaces import (
     TALLY_SOURCE_TYPE,
     UploadInspection,
@@ -50,6 +58,7 @@ from apps.core.workspaces import (
 from apps.core.upload_limits import MAX_INPUT_BYTES, UploadLimitError
 from apps.api.session import session_manager
 from apps.api.security import (
+    get_workspace_guard,
     require_capability,
     require_connection_admin,
     require_data_manager,
@@ -662,6 +671,119 @@ async def confirm_import(
         raise HTTPException(status_code=400, detail="The uploaded file could not be processed.") from None
 
 
+class PhotoConfirmRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(default="", max_length=120)
+    target_workspace_id: str = Field(default="", max_length=120)
+    table_name: str = Field(default="", max_length=63)
+    columns: List[str] = Field(..., min_length=1)
+    rows: List[List[str]] = Field(..., min_length=1)
+
+
+async def _read_photo_upload(file: UploadFile) -> bytes:
+    """Read an uploaded photo with a strict byte ceiling before vision extraction."""
+
+    limit = max_photo_bytes()
+    contents = await file.read(limit + 1)
+    if len(contents) > limit:
+        mb = max(1, round(limit / (1024 * 1024)))
+        raise HTTPException(
+            status_code=413,
+            detail=f"Photo is too large. Upload a JPEG, PNG, or WEBP image under {mb} MB.",
+        )
+    if not contents:
+        raise HTTPException(status_code=400, detail="Choose a photo to extract.")
+    return contents
+
+
+@router.post("/photo/extract")
+async def extract_photo_table(
+    file: UploadFile = File(...),
+    hint: str = Form(""),
+    user=Depends(require_data_manager),
+) -> Dict[str, Any]:
+    """Extract an editable table from a notebook or register photo without saving anything."""
+
+    filename = file.filename or "photo.jpg"
+    contents = await _read_photo_upload(file)
+    try:
+        result = extract_table_from_photo(contents, filename=filename, hint=hint)
+        return result.as_dict()
+    except PhotoCaptureConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from None
+    except PhotoCaptureValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+    except PhotoCaptureError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+@router.post("/photo/confirm")
+def confirm_photo_table(
+    request: PhotoConfirmRequest,
+    user=Depends(require_data_manager),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Save a reviewed photo table through the normal CSV upload pipeline."""
+
+    target = _company_target(request.target_workspace_id, user)
+    table_label = request.table_name.strip() or "notebook_register"
+    filename = f"{table_label}.csv"
+    try:
+        csv_bytes = table_to_csv_bytes(request.columns, request.rows)
+        if target is not None:
+            tables = _apply_company_change(
+                target,
+                user,
+                lambda workspace: company_files.add_frames(
+                    company_workspace_file(workspace),
+                    tabular_frames(filename, csv_bytes),
+                    base_name=table_label,
+                    label=table_label,
+                    source_file=filename,
+                ),
+            )
+            create_notification(
+                db,
+                user_id=user.id,
+                kind="workspace_uploaded",
+                title="File added",
+                body=f"{table_label} added to {target.get('name', 'your company')}.",
+                resource_id=target["id"],
+            )
+            db.commit()
+            return {
+                **_public_workspace(session_manager.get_workspace(target["id"]) or target),
+                "tables_added": tables,
+            }
+
+        ws_name = request.name.strip() or table_label
+        workspace = create_tabular_workspace(ws_name, filename, csv_bytes, table_name=table_label)
+        ws_dict = workspace.as_dict()
+        ws_dict["owner_user_id"] = _owner_id(user)
+        session_manager.add_workspace(ws_dict)
+        create_notification(
+            db,
+            user_id=user.id,
+            kind="workspace_uploaded",
+            title="Data source added",
+            body=f"{workspace.name} is ready for read-only questions.",
+            resource_id=workspace.id,
+        )
+        db.commit()
+        return _public_workspace(ws_dict)
+    except PhotoCaptureValidationError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+    except UploadLimitError as exc:
+        logger.info("photo confirm rejected by resource limit status=%s", exc.status_code)
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+    except CompanyFileError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except ValueError as exc:
+        logger.info("photo confirm rejected type=%s", type(exc).__name__)
+        raise HTTPException(status_code=400, detail="The reviewed table could not be saved.") from None
+
+
 @router.post("/{workspace_id}/reupload")
 async def reupload_source(
     workspace_id: str,
@@ -991,3 +1113,73 @@ def get_tables(workspace_id: str, workspace: Dict = Depends(require_workspace_ed
     except ValueError as exc:
         logger.exception("workspace table inspection failed: %s", type(exc).__name__)
         raise HTTPException(status_code=400, detail="The workspace tables could not be inspected.") from None
+
+
+class EntityRelationshipRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    target_entity: str = Field(min_length=1, max_length=100, strict=True)
+    source_column: str = Field(min_length=1, max_length=100, strict=True)
+    target_column: str = Field(min_length=1, max_length=100, strict=True)
+    description: str = Field(default="", max_length=300, strict=True)
+
+
+class EntityDefinitionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=100, strict=True)
+    table: str = Field(min_length=1, max_length=100, strict=True)
+    id_column: str = Field(min_length=1, max_length=100, strict=True)
+    id_prefix: str | None = Field(default=None, max_length=16, strict=True)
+    synonyms: List[str] = Field(default_factory=list, max_length=30)
+    description: str = Field(default="", max_length=400, strict=True)
+    relationships: List[EntityRelationshipRequest] = Field(default_factory=list, max_length=30)
+
+
+class CustomMetricRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    name: str = Field(min_length=1, max_length=100, strict=True)
+    phrases: List[str] = Field(default_factory=list, max_length=20)
+    required_columns: List[str] = Field(default_factory=list, max_length=30)
+    formula: str = Field(min_length=1, max_length=500, strict=True)
+    grain: str = Field(default="group", max_length=60, strict=True)
+    output_alias: str = Field(default="", max_length=100, strict=True)
+
+
+class DisambiguationRuleRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    term: str = Field(min_length=1, max_length=100, strict=True)
+    candidate_entities: List[str] = Field(min_length=2, max_length=20)
+    clarification_question: str = Field(default="", max_length=400, strict=True)
+
+
+class WorkspaceSemanticConfigRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    entities: List[EntityDefinitionRequest] = Field(default_factory=list, max_length=50)
+    metrics: List[CustomMetricRequest] = Field(default_factory=list, max_length=50)
+    disambiguation_rules: List[DisambiguationRuleRequest] = Field(default_factory=list, max_length=50)
+
+
+@router.get("/{workspace_id}/semantic-config")
+def get_semantic_config(
+    workspace_id: str,
+    workspace: Dict = Depends(get_workspace_guard),
+    user=Depends(require_capability("query_workspace")),
+) -> Dict[str, Any]:
+    return session_manager.get_semantic_config(workspace_id).to_dict()
+
+
+@router.put("/{workspace_id}/semantic-config")
+def update_semantic_config(
+    workspace_id: str,
+    request: WorkspaceSemanticConfigRequest,
+    workspace: Dict = Depends(get_workspace_guard),
+    user=Depends(require_capability("query_workspace")),
+) -> Dict[str, Any]:
+    try:
+        return session_manager.set_semantic_config(workspace_id, request.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None

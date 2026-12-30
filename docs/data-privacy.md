@@ -76,6 +76,64 @@ bring it back, then add the others from Data sources.
 Database backups (`backend/backups.py`) include these copies, because they are
 part of the database.
 
+## Encryption at rest (envelope encryption)
+
+Puchoo.si supports optional AES-256-GCM envelope encryption for sensitive
+workspace data stored in the app database. It is controlled by the
+`PUCHOO_MASTER_KEY` environment variable (32 random bytes encoded in base64).
+
+How it works:
+
+- Each organization gets its own random 256-bit data encryption key (DEK).
+- The DEK is wrapped (encrypted) by the master key-encryption key (KEK) from
+  `PUCHOO_MASTER_KEY` and stored in `tenant_encryption_keys`. The wrapping
+  goes through a `KeyProvider` interface so a cloud KMS or customer-managed
+  key (BYOK) can be plugged in later without changing callers.
+- Each encrypted payload uses a fresh 96-bit random nonce and AES-256-GCM
+  authenticated encryption bound (via AAD) to the organization id, workspace
+  id, and payload type, so tampering or cross-organization ciphertext reuse
+  fails decryption.
+
+What IS encrypted when `PUCHOO_MASTER_KEY` is set:
+
+- Uploaded workspace file copies (`workspace_source_blobs.content`) and their
+  report metadata sidecars (`workspace_source_blobs.report_metadata`) in the
+  app database.
+- Saved external database connection credentials
+  (`workspace_credentials.encrypted_payload`) for connected Postgres/MySQL
+  sources. When `PUCHOO_MASTER_KEY` is not set, external database credentials
+  are not written to the database at all and live only in process memory.
+
+What is NOT encrypted by this feature:
+
+- Local SQLite files while they sit on the server's disk (SQLite needs a
+  readable file on disk to run queries; use host disk encryption where
+  available).
+- Workspace names, table/column metadata, query history, pending queries,
+  notifications, user account rows, and ChromaDB conversation memory.
+- Database backups (`backend/backups.py`) include the database tables as-is,
+  so encrypted blobs and credentials remain encrypted inside backups as long
+  as `PUCHOO_MASTER_KEY` is kept separate from the backup.
+
+Enabling, migrating, and rotating keys:
+
+- Generate a key with `python scripts/encrypt_existing_data.py --generate-key`
+  and set it as `PUCHOO_MASTER_KEY` in the server environment (never commit
+  it to git).
+- Existing unencrypted blobs and credentials remain readable and are lazily
+  encrypted on their next read or write. To encrypt all existing rows in one
+  pass, run `python scripts/encrypt_existing_data.py`.
+- To rotate `PUCHOO_MASTER_KEY`, set `PUCHOO_OLD_MASTER_KEY` to the previous
+  key and `PUCHOO_MASTER_KEY` to the new key, then run
+  `python scripts/encrypt_existing_data.py --rotate`. Only the per-organization
+  DEK rows are re-wrapped; stored file blobs do not need to be rewritten.
+- Keep a safe backup of `PUCHOO_MASTER_KEY` outside the database. If the key
+  is lost, encrypted blobs and saved DB credentials cannot be recovered and
+  sources will need to be re-uploaded or reconnected.
+- When `PUCHOO_MASTER_KEY` is unset, encryption stays off (a warning is
+  logged at startup/use) so local development and tests work without extra
+  setup.
+
 ## Companies with many files
 
 A company is one data source with one table per file. Adding a file to a
@@ -102,6 +160,20 @@ organization into this company, then deletes the old source the same way as
 "Deleting an upload" below (stored file, sidecar, database copy, pending
 queries, cached translations and its conversation memory). Its question
 history is moved to the company. Database (server) connections cannot be moved.
+
+## Notebook and register photo capture
+
+When an owner or admin uses Notebook photo capture on Data sources, the
+uploaded photo (JPEG, PNG, or WEBP) is sent over HTTPS to the configured vision
+provider (Google Gemini by default, controlled by `PUCHOO_VISION_PROVIDER` and
+`GEMINI_API_KEY`) to extract column names and rows. The raw photo is not
+stored on disk or in the database, and nothing is saved during extraction.
+
+Only after the user reviews and edits the extracted table and clicks "Save as
+table" are the confirmed rows converted into a normal workspace table through
+the standard upload pipeline, where the same tenant isolation, role rules, and
+deletion guarantees apply. If no vision provider key is configured, photo
+capture stays disabled and no image leaves the server.
 
 ## Deleting an upload
 

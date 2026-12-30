@@ -18,7 +18,7 @@ if "opentelemetry.exporter.otlp.proto.grpc.trace_exporter" not in sys.modules:
 from backend.database import configure_database, init_db
 from backend.emailer import EmailDeliveryError
 from backend.main import create_app
-from backend.rate_limit import authenticated_limiter, connection_limiter, limiter, public_limiter
+from backend.rate_limit import authenticated_limiter, connection_limiter, limiter, public_limiter, reminder_limiter
 
 
 @pytest.fixture(autouse=True)
@@ -50,6 +50,7 @@ def reset_rate_limiters_after_each_test():
     connection_limiter.reset()
     public_limiter.reset()
     authenticated_limiter.reset()
+    reminder_limiter.reset()
 
 
 @pytest.fixture
@@ -60,6 +61,7 @@ def app(tmp_path):
     connection_limiter.reset()
     public_limiter.reset()
     authenticated_limiter.reset()
+    reminder_limiter.reset()
     return create_app(include_product=False)
 
 

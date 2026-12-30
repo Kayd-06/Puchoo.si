@@ -16,7 +16,7 @@ from typing import Any, Protocol
 from sqlglot import exp, parse_one
 from sqlglot.errors import SqlglotError
 
-from apps.core.semantic_layer import parse_schema
+from apps.core.semantic_layer import WorkspaceSemanticConfig, format_semantic_context, parse_schema, resolve_entities
 from apps.core.schema_synonyms import identifier_words, safe_value_line, synonym_expanded_words, synonym_hint_text
 from apps.core.answer_policy import ANSWER_POLICY, planning_reference
 
@@ -268,9 +268,20 @@ def parse_plan_json(content: str, *, schema: str, original_question: str) -> Str
     )
 
 
-def plan_complex_query(client: PlannerClient, *, schema: str, question: str) -> StructuredQueryPlan:
+def plan_complex_query(
+    client: PlannerClient,
+    *,
+    schema: str,
+    question: str,
+    semantic_config: WorkspaceSemanticConfig | None = None,
+) -> StructuredQueryPlan:
     catalog = _schema_catalog(schema, question)
     request = question + "\n\n" + planning_reference()
+    if semantic_config and not semantic_config.is_empty():
+        resolution = resolve_entities(question, semantic_config, schema=schema)
+        semantic_context = format_semantic_context(semantic_config, resolution)
+        if semantic_context:
+            request += "\n\n" + semantic_context
     hints = synonym_hint_text(schema, question)
     if hints:
         request += "\n\n" + hints
