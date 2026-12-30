@@ -95,10 +95,10 @@ def test_migration_skips_vector_table_on_sqlite_and_downgrades(tmp_path):
         database.configure_database("sqlite:///" + (tmp_path / "m.db").as_posix())
         database.init_db()
         with database.engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20261230_0019"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20261230_0022"
         assert TABLE not in inspect(database.engine).get_table_names()
         config = database._alembic_config()
-        command.downgrade(config, "20261121_0018")
+        command.downgrade(config, "20261230_0021")
         command.upgrade(config, "head")
         assert TABLE not in inspect(database.engine).get_table_names()
     finally:
@@ -138,7 +138,7 @@ def pg(monkeypatch):
 def test_pgvector_migration_creates_table_and_hnsw_index_and_downgrades(pg):
     # A fresh database is created from metadata and stamped at head, so run the migration itself.
     config = database._alembic_config()
-    command.downgrade(config, "20261121_0018")
+    command.downgrade(config, "20261230_0021")
     command.upgrade(config, "head")
     assert TABLE in inspect(pg).get_table_names()
     with pg.connect() as connection:
@@ -147,7 +147,7 @@ def test_pgvector_migration_creates_table_and_hnsw_index_and_downgrades(pg):
         ), {"t": TABLE})
     assert "hnsw" in indexdef
     config = database._alembic_config()
-    command.downgrade(config, "20261121_0018")
+    command.downgrade(config, "20261230_0021")
     assert TABLE not in inspect(pg).get_table_names()
     command.upgrade(config, "head")
     assert TABLE in inspect(pg).get_table_names()
@@ -318,7 +318,7 @@ def test_migration_on_postgres_without_pgvector(backend, monkeypatch):
         database.configure_database(url)
         database.init_db()
         config = database._alembic_config()
-        command.stamp(config, "20261121_0018")
+        command.stamp(config, "20261230_0021")
         if backend == "pgvector":
             with pytest.raises(Exception, match="pgvector"):
                 command.upgrade(config, "head")
@@ -326,7 +326,7 @@ def test_migration_on_postgres_without_pgvector(backend, monkeypatch):
             command.upgrade(config, "head")
             assert TABLE not in inspect(database.engine).get_table_names()
             with database.engine.connect() as connection:
-                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20261230_0019"
+                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20261230_0022"
     finally:
         database.configure_database(original_url)
         with base.begin() as connection:

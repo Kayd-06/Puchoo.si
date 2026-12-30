@@ -115,3 +115,8 @@ authenticated_limiter = SlidingWindowLimiter(
     limit=settings.authenticated_rate_limit,
     window_seconds=settings.authenticated_rate_window_seconds,
 )
+
+reminder_limiter = SlidingWindowLimiter(
+    limit=10,
+    window_seconds=15 * 60,
+)

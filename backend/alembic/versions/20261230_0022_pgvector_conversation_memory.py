@@ -25,8 +25,8 @@ from alembic import op
 
 from apps.core.pgvector_schema import TABLE, create_memory_table, pgvector_requested, vector_extension_ready
 
-revision = "20261230_0019"
-down_revision = "20261121_0018"
+revision = "20261230_0022"
+down_revision = "20261230_0021"
 branch_labels = None
 depends_on = None
 

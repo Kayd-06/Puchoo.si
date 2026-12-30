@@ -172,6 +172,19 @@ function LanguageAndVoice() {
     'ಕನ್ನಡ',
     'മലയാളം',
     'ਪੰਜਾਬੀ',
+    'ଓଡ଼ିଆ',
+    'اردو',
+    'অসমীয়া',
+    'नेपाली',
+    'संस्कृतम्',
+    'कोंकणी',
+    'मैथिली',
+    'डोगरी',
+    'बड़ो',
+    'ꯃꯤꯇꯩꯂꯣꯟ',
+    'ᱥᱟᱱᱛᱟᱲᱤ',
+    'کٲشُر',
+    'سنڌي',
   ];
   const [playing, setPlaying] = useState(false);
   const [languagesRunning, setLanguagesRunning] = useState(true);

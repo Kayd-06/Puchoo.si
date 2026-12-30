@@ -5,6 +5,8 @@ import logging
 import os
 import re
 from time import perf_counter
+from copy import deepcopy
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 from uuid import uuid4
 from datetime import datetime, timezone
@@ -12,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
+from apps.core.cache import cache_enabled, query_schema_cache
 from apps.core.executor import QueryExecutionError, QueryTimeoutError, ReadOnlyExecutor
 from apps.core.consistent_reports import canonical_report_question, report_assumptions, report_sql
 from apps.core.token_usage import client_calls, previous_calls, summarize_calls, usage_offset
@@ -32,6 +35,7 @@ from apps.core.verification import get_verifier, verification_unavailable
 from apps.core.question_scope import classify_question_scope
 from apps.core.workspaces import get_schema_catalog, get_schema_snapshot
 from apps.core.sarvam_client import SarvamClient, SarvamConfigurationError, MAX_TRANSLATION_CHARS
+from apps.core.indian_languages import SARVAM_TRANSLATION_LANGUAGE_CODES, normalize_language_code
 from apps.core.semantic_layer import (
     build_query_plan,
     focus_schema_for_question,
@@ -60,7 +64,7 @@ from apps.api.pending_queries import (
     public_pending,
 )
 from apps.api.session import session_manager
-from apps.api.security import get_workspace_guard, require_workspace_editor, tenant_owner_id
+from apps.api.security import get_workspace_guard, require_workspace_editor, tenant_owner_id, workspace_role
 from apps.core.chat_memory import ChatMemoryError, get_chat_memory
 from apps.core.rag import retrieve_context
 from apps.core.clarifications import resolve_clarifications
@@ -126,33 +130,19 @@ def _schema_for_tables(schema: str, selected_tables: list[str]) -> str:
 
 
 
-# Gnani (speech) and Sarvam (translation) both use BCP-47 "xx-IN" codes, so
-# most codes pass straight through. These aliases cover the variants either
-# side, or the browser, may send.
-_LANGUAGE_ALIASES = {
-    "or": "od",  # Odia: ISO 639-1 "or", Sarvam uses "od-IN"
-}
-
-
 def to_sarvam_language(language_code: str | None) -> str | None:
     """Map a Gnani/browser language code to the code Sarvam translation expects.
 
-    Returns None for English or anything that is not a usable language code, so
-    callers skip translation instead of sending Sarvam a code it rejects.
+    Returns None for English, anything that is not a usable language code, or a
+    language Sarvam Translate does not support, so callers skip translation
+    instead of sending Sarvam a code it rejects. All 22 scheduled Indian
+    languages are accepted, including text-only ones such as Odia and Urdu.
     """
 
-    if not isinstance(language_code, str):
+    normalized = normalize_language_code(language_code)
+    if normalized is None or normalized not in SARVAM_TRANSLATION_LANGUAGE_CODES:
         return None
-    raw = language_code.strip().replace("_", "-")
-    if not raw:
-        return None
-    parts = raw.split("-")
-    language = _LANGUAGE_ALIASES.get(parts[0].lower(), parts[0].lower())
-    region = parts[1].upper() if len(parts) > 1 else "IN"
-    if region == "EN":  # Gnani "hi-en" (Hinglish) -> translate as Hindi
-        region = "IN"
-    normalized = f"{language}-{region}"
-    if len(parts) > 2 or not re.fullmatch(r"[a-z]{2,3}-[A-Z]{2}", normalized) or language == "en":
+    if normalized.startswith("en-"):
         return None
     return normalized
 
@@ -167,6 +157,7 @@ def _infer_indic_language(question: str) -> str | None:
     """Best-effort script detection for typed questions without a voice language code."""
 
     script_languages = (
+        (r"[\u09f0\u09f1]", "as-IN"),  # Assamese letters ra (ৰ) and wa (ৱ)
         (r"[\u0980-\u09ff]", "bn-IN"),  # Bengali
         (r"[\u0a00-\u0a7f]", "pa-IN"),  # Gurmukhi / Punjabi
         (r"[\u0a80-\u0aff]", "gu-IN"),  # Gujarati
@@ -177,6 +168,8 @@ def _infer_indic_language(question: str) -> str | None:
         (r"[\u0d00-\u0d7f]", "ml-IN"),  # Malayalam
         (r"[\u0600-\u06ff]", "ur-IN"),  # Urdu
         (r"[\u0900-\u097f]", "hi-IN"),  # Devanagari / Hindi default
+        (r"[\u1c50-\u1c7f]", "sat-IN"),  # Ol Chiki / Santali
+        (r"[\uabc0-\uabff]", "mni-IN"),  # Meitei Mayek / Manipuri
     )
     return next((language for pattern, language in script_languages if re.search(pattern, question)), None)
 
@@ -266,6 +259,119 @@ def _blocked_detail(exc: SQLGuardrailError) -> str:
     return f"The query was blocked by the safety policy: {exc}"
 
 
+def _schema_for_query(workspace_id: str, workspace: Dict[str, Any]) -> str:
+    """Workspace schema text, read from the database only when not cached."""
+
+    schema = session_manager.get_schema(workspace_id)
+    if schema is not None:
+        return schema
+    schema = get_schema_snapshot(
+        workspace["database_uri"], connect_args=workspace.get("connect_args")
+    )
+    if cache_enabled():
+        # Remember it so the next question does not inspect the database again.
+        session_manager.set_schema(workspace_id, schema)
+    return schema
+
+
+def _cache_scope(
+    workspace_id: str,
+    workspace: Dict[str, Any],
+    user: Any,
+    *,
+    question: str,
+    language_code: str | None,
+    clarifications: list[Any],
+) -> dict[str, Any]:
+    """Everything a cached proposal or answer is bound to (never shared across these)."""
+
+    tenant_id = str(workspace.get("owner_user_id") or tenant_owner_id(user))
+    controls = session_manager.get_guardrails(workspace_id)
+    return {
+        "tenant_id": tenant_id,
+        "workspace_id": workspace_id,
+        "role": workspace_role(user),
+        "question": question,
+        "language": language_code,
+        "clarifications": [
+            item.model_dump() if hasattr(item, "model_dump") else item for item in clarifications
+        ],
+        "guardrails": controls,
+        "extra": {
+            "database_uri": workspace.get("database_uri"),
+            "dialect": workspace.get("dialect", "sqlite"),
+            "translate_result_values": translate_result_values(),
+        },
+    }
+
+
+def _cached_proposal_response(
+    scope: dict[str, Any], *, db: Session, user: Any, workspace_id: str, question: str, started: float
+) -> Dict[str, Any] | None:
+    """Reuse an earlier proposal for the same question as a NEW approval request.
+
+    The user still approves the SQL before anything runs, exactly as for a
+    freshly generated proposal.
+    """
+
+    key = query_schema_cache.query_key("proposal", **scope)
+    cached = query_schema_cache.get_query(key)
+    if not isinstance(cached, dict) or not isinstance(cached.get("proposal"), dict):
+        return None
+    proposal = deepcopy(cached["proposal"])
+    sql = proposal.get("sql")
+    if not isinstance(sql, str) or not sql:
+        return None
+    proposal.update({
+        "id": f"qry_{uuid4().hex[:12]}",
+        "workspace_id": workspace_id,
+        "question": question,
+        "created_at": utc_now(),
+        "status": "pending_approval",
+        "cache_hit": True,
+    })
+    for transient in ("pending_id", "sql_hash", "expires_at", "repair_of"):
+        proposal.pop(transient, None)
+    pending = create_pending(
+        db,
+        user=user,
+        workspace_id=workspace_id,
+        sql=sql,
+        limit_clamped=bool(cached.get("limit_clamped")),
+        context=proposal,
+    )
+    trace = dict(proposal.get("pipeline_trace") or {})
+    trace.update({"cache_hit": True, "latency_ms": round((perf_counter() - started) * 1000)})
+    _log_trace(trace)
+    return {**proposal, **public_pending(pending)}
+
+
+def _remember_proposal(scope: dict[str, Any], generation: int, proposal: Dict[str, Any], limit_clamped: bool) -> None:
+    stored = deepcopy(proposal)
+    for transient in ("pending_id", "sql_hash", "expires_at", "repair_of", "cache_hit"):
+        stored.pop(transient, None)
+    query_schema_cache.set_query(
+        query_schema_cache.query_key("proposal", **scope),
+        {"proposal": stored, "limit_clamped": bool(limit_clamped)},
+        tenant_id=scope["tenant_id"],
+        workspace_id=scope["workspace_id"],
+        generation=generation,
+    )
+
+
+def _pending_created_after(pending: Any, stored_at: object) -> bool:
+    """True when the approval request was created after the cached answer was stored."""
+
+    if not isinstance(stored_at, (int, float)):
+        return False
+    created = getattr(pending, "created_at", None)
+    if not isinstance(created, datetime):
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created.timestamp() > float(stored_at)
+
+
 def _workspace_executor(workspace: Dict[str, Any], controls: Dict[str, Any]) -> ReadOnlyExecutor:
     """Executor for one workspace, with the guardrail bound to its live schema."""
 
@@ -295,6 +401,19 @@ def generate_query(
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
     language_code = _spoken_language(request.language_code) or _infer_indic_language(question)
+    cache_scope = None
+    cache_generation = 0
+    if cache_enabled():
+        cache_scope = _cache_scope(
+            workspace_id, workspace, user,
+            question=question, language_code=language_code, clarifications=request.clarifications,
+        )
+        cache_generation = query_schema_cache.generation(cache_scope["tenant_id"], workspace_id)
+        cached_response = _cached_proposal_response(
+            cache_scope, db=db, user=user, workspace_id=workspace_id, question=question, started=started,
+        )
+        if cached_response is not None:
+            return cached_response
     try:
         planning_question = canonicalize_analytics_question(
             _translate_for_sql(question, language_code)
@@ -308,10 +427,9 @@ def generate_query(
     generation_usage_start = 0
 
     try:
-        schema = session_manager.get_schema(workspace_id) or get_schema_snapshot(
-            workspace["database_uri"], connect_args=workspace.get("connect_args")
-        )
-        scope = classify_question_scope(schema, planning_question)
+        schema = _schema_for_query(workspace_id, workspace)
+        semantic_config = session_manager.get_semantic_config(workspace_id)
+        scope = classify_question_scope(schema, planning_question, semantic_config=semantic_config)
         if scope.blocking:
             raise HTTPException(status_code=400, detail="I can only answer questions using data available in this workspace.")
         # Keyword misses (synonyms, translated wording) are advisory only: the
@@ -319,7 +437,10 @@ def generate_query(
         scope_warning = scope.warning
         try:
             planning_question, clarification = resolve_clarifications(
-                schema, planning_question, [item.model_dump() for item in request.clarifications]
+                schema,
+                planning_question,
+                [item.model_dump() for item in request.clarifications],
+                semantic_config=semantic_config,
             )
         except ValueError:
             raise HTTPException(status_code=400, detail="Clarification no longer matches this question. Please ask again.") from None
@@ -363,8 +484,8 @@ def generate_query(
         if client is not None:
             client.retrieved_context = retrieved_context
         if deterministic_sql:
-            intent_plan = build_query_plan(schema, planning_question)
-            focused_schema = select_relevant_schema(schema, intent_plan)
+            intent_plan = build_query_plan(schema, planning_question, semantic_config=semantic_config)
+            focused_schema = select_relevant_schema(schema, intent_plan, semantic_config=semantic_config)
             planned_question = render_planned_question(intent_plan)
             selected_tables = sorted(set(re.findall(r'(?:from|join)\s+["`\[]?([a-z_][\w]*)', deterministic_sql.lower())))
             selected_tables = [name for name in selected_tables if name in {table.name for table in parse_schema(schema)}]
@@ -385,7 +506,12 @@ def generate_query(
         elif decision.route == "planned":
             if not hasattr(client, "generate_plan"):
                 raise SQLGenerationError("Complex-query planning requires a planner-capable model provider.")
-            structured_plan = plan_complex_query(client, schema=schema, question=planning_question)
+            structured_plan = plan_complex_query(
+                client,
+                schema=schema,
+                question=planning_question,
+                semantic_config=semantic_config,
+            )
             if structured_plan.answer_status == "unavailable":
                 return {
                     "status": "answer_unavailable", "question": question,
@@ -414,13 +540,17 @@ def generate_query(
             planned_question = build_plan_sql_request(planning_question, structured_plan)
             public_plan = structured_plan.as_dict()
         else:
-            intent_plan = build_query_plan(schema, planning_question)
-            focused_schema = select_relevant_schema(schema, intent_plan)
+            intent_plan = build_query_plan(schema, planning_question, semantic_config=semantic_config)
+            focused_schema = select_relevant_schema(schema, intent_plan, semantic_config=semantic_config)
             planned_question = render_planned_question(intent_plan)
             selected_tables = intent_plan.tables
             if not intent_plan.tables:
                 # A company with many files: send only the tables the question names.
-                narrowed, narrowed_tables = focus_schema_for_question(schema, planning_question)
+                narrowed, narrowed_tables = focus_schema_for_question(
+                    schema,
+                    planning_question,
+                    semantic_config=semantic_config,
+                )
                 if narrowed_tables:
                     focused_schema, selected_tables = narrowed, narrowed_tables
             public_plan = intent_plan.as_dict()
@@ -432,7 +562,7 @@ def generate_query(
             generated_sql = deterministic_sql
             guarded = executor.validate_query_plan(generated_sql)
             feedback = local_semantic_feedback(planning_question, generated_sql, schema)
-            feedback.extend(plan_semantic_feedback(intent_plan, generated_sql))
+            feedback.extend(plan_semantic_feedback(intent_plan, generated_sql, semantic_config=semantic_config))
             if feedback:
                 raise SQLGenerationError("The schema-based query does not preserve the requested meaning.")
             attempt = 0
@@ -458,7 +588,7 @@ def generate_query(
                 if structured_plan is not None:
                     feedback.extend(plan_constraint_feedback(structured_plan, generated_sql))
                 else:
-                    feedback.extend(plan_semantic_feedback(intent_plan, generated_sql))
+                    feedback.extend(plan_semantic_feedback(intent_plan, generated_sql, semantic_config=semantic_config))
                 try:
                     guarded = executor.validate_query_plan(generated_sql)
                 except SQLParseError as exc:
@@ -552,6 +682,8 @@ def generate_query(
             limit_clamped=guarded.limit_clamped,
             context=proposal,
         )
+        if cache_scope is not None:
+            _remember_proposal(cache_scope, cache_generation, proposal, pending.limit_clamped)
         return {**proposal, **public_pending(pending)}
 
     except SQLGuardrailError as exc:
@@ -628,9 +760,7 @@ def _repair_proposal(
     repair_usage_start = usage_offset(client)
     if not isinstance(client, LocalMLXSQLClient):
         return None
-    schema = session_manager.get_schema(workspace_id) or get_schema_snapshot(
-        workspace["database_uri"], connect_args=workspace.get("connect_args")
-    )
+    schema = _schema_for_query(workspace_id, workspace)
     selected_schema = _schema_for_tables(schema, context.get("selected_tables", []))
     repair_question = (
         "Original question:\n" + context.get("processing_question", context.get("question", ""))
@@ -652,7 +782,14 @@ def _repair_proposal(
         plan = parse_plan_json(json.dumps(saved_plan), schema=schema, original_question=original_question)
         feedback.extend(plan_constraint_feedback(plan, guarded_repair.sql))
     else:
-        feedback.extend(plan_semantic_feedback(build_query_plan(schema, original_question), guarded_repair.sql))
+        repair_semantic_config = session_manager.get_semantic_config(workspace["id"])
+        feedback.extend(
+            plan_semantic_feedback(
+                build_query_plan(schema, original_question, semantic_config=repair_semantic_config),
+                guarded_repair.sql,
+                semantic_config=repair_semantic_config,
+            )
+        )
     if feedback or not repair_preserves_query(pending.sql, guarded_repair.sql,
             dialect=workspace.get("dialect", "sqlite")):
         raise RepairMeaningError("Automatic repair could not preserve the original query meaning.")
@@ -706,66 +843,108 @@ def approve_pending_query(
     proposal.setdefault("id", f"qry_{uuid4().hex[:12]}")
     proposal.setdefault("question", "")
     controls = session_manager.get_guardrails(workspace_id)
+    answer_scope = None
+    answer_generation = 0
+    answer_key = None
+    cached_answer = None
+    if cache_enabled() and not proposal.get("repair_of") and pending.parent_id is None:
+        answer_scope = _cache_scope(
+            workspace_id, workspace, user,
+            question=proposal["question"],
+            language_code=proposal.get("language_code"),
+            clarifications=proposal.get("clarifications") or [],
+        )
+        answer_generation = query_schema_cache.generation(answer_scope["tenant_id"], workspace_id)
+        # The approved SQL is part of the key, so a different statement never
+        # reuses another statement's rows.
+        answer_key = query_schema_cache.query_key("answer", **answer_scope) + "|" + pending.sql_hash
+        candidate = query_schema_cache.get_query(answer_key)
+        if isinstance(candidate, dict) and isinstance(candidate.get("record"), dict):
+            # Only reuse an answer that already existed when this approval
+            # request was created. Separate approvals that were all prepared
+            # before the first run (for example approved at the same moment)
+            # each run on the database, exactly as they did before caching.
+            if _pending_created_after(pending, candidate.get("stored_at")):
+                cached_answer = candidate
+
 
     try:
-        executor = _workspace_executor(workspace, controls)
-        try:
-            result = executor.execute(pending.sql, exact=True, limit_clamped=pending.limit_clamped)
-        except QueryTimeoutError as timeout:
-            finish_pending(db, pending, "timeout")
-            raise HTTPException(
-                status_code=400,
-                detail=f"{timeout} Try a narrower question, for example a shorter date range.",
-            ) from None
-        except QueryExecutionError as execution_error:
-            finish_pending(db, pending, "failed")
-            logger.info("approved query failed on the database; proposing a repair")
-            repaired = _repair_proposal(
-                db=db,
-                user=user,
-                workspace_id=workspace_id,
-                workspace=workspace,
-                executor=executor,
-                pending=pending,
-                context=proposal,
-                execution_error=execution_error,
+        if cached_answer is not None:
+            # Same question, same approved SQL, same data version: reuse the rows
+            # that were already computed, verified and approved earlier.
+            stored = deepcopy(cached_answer["record"])
+            result = SimpleNamespace(
+                sql=stored["sql"],
+                truncated=stored.get("truncated", False),
+                row_cap=stored.get("row_cap"),
+                row_count=stored.get("row_count", 0),
+                rows=stored.get("rows", []),
+                columns=stored.get("columns", []),
+                elapsed_ms=stored.get("elapsed_ms", 0),
             )
-            if repaired is None:
-                raise
-            return {
-                "status": "repair_pending_approval",
-                "message": "The database could not run that query. Puchoo.si prepared a meaning-preserving correction for automatic execution.",
-                "proposal": repaired,
-            }
-        # The SQL has already run, so the pending approval must be closed even
-        # if verification fails unexpectedly; otherwise it could be replayed.
-        try:
+            verification_dict = deepcopy(stored.get("verification") or verification_unavailable().as_dict())
             verifier = None
             verification_usage_start = 0
-            try:
-                verifier = get_verifier()
-                verification_usage_start = usage_offset(verifier)
-                verification = verifier.verify(
-                    question=proposal.get("processing_question", proposal["question"]),
-                    sql=result.sql,
-                    columns=result.columns,
-                    rows=result.rows,
-                    row_count=result.row_count,
-                )
-                verification_dict = verification.as_dict()
-            except Exception as exc:
-                # This advisory boundary must not discard an already executed result.
-                logger.warning("query_verification_unavailable error=%s", type(exc).__name__)
-                verification_dict = verification_unavailable().as_dict()
-
-            if verification_dict.get("status") == "VERIFICATION_MISMATCH":
-                # Non-blocking by design: the verifier is an independent trust
-                # signal. The guardrail and the user's approval already gate
-                # execution, so a mismatch is returned with the result and the
-                # UI shows a "Verification failed" badge instead of hiding data.
-                logger.warning("query verification mismatch workspace=%s pending=%s", workspace_id, pending.id)
-        finally:
             finish_pending(db, pending, "executed")
+        else:
+            executor = _workspace_executor(workspace, controls)
+            try:
+                result = executor.execute(pending.sql, exact=True, limit_clamped=pending.limit_clamped)
+            except QueryTimeoutError as timeout:
+                finish_pending(db, pending, "timeout")
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"{timeout} Try a narrower question, for example a shorter date range.",
+                ) from None
+            except QueryExecutionError as execution_error:
+                finish_pending(db, pending, "failed")
+                logger.info("approved query failed on the database; proposing a repair")
+                repaired = _repair_proposal(
+                    db=db,
+                    user=user,
+                    workspace_id=workspace_id,
+                    workspace=workspace,
+                    executor=executor,
+                    pending=pending,
+                    context=proposal,
+                    execution_error=execution_error,
+                )
+                if repaired is None:
+                    raise
+                return {
+                    "status": "repair_pending_approval",
+                    "message": "The database could not run that query. Puchoo.si prepared a meaning-preserving correction for automatic execution.",
+                    "proposal": repaired,
+                }
+            # The SQL has already run, so the pending approval must be closed even
+            # if verification fails unexpectedly; otherwise it could be replayed.
+            try:
+                verifier = None
+                verification_usage_start = 0
+                try:
+                    verifier = get_verifier()
+                    verification_usage_start = usage_offset(verifier)
+                    verification = verifier.verify(
+                        question=proposal.get("processing_question", proposal["question"]),
+                        sql=result.sql,
+                        columns=result.columns,
+                        rows=result.rows,
+                        row_count=result.row_count,
+                    )
+                    verification_dict = verification.as_dict()
+                except Exception as exc:
+                    # This advisory boundary must not discard an already executed result.
+                    logger.warning("query_verification_unavailable error=%s", type(exc).__name__)
+                    verification_dict = verification_unavailable().as_dict()
+
+                if verification_dict.get("status") == "VERIFICATION_MISMATCH":
+                    # Non-blocking by design: the verifier is an independent trust
+                    # signal. The guardrail and the user's approval already gate
+                    # execution, so a mismatch is returned with the result and the
+                    # UI shows a "Verification failed" badge instead of hiding data.
+                    logger.warning("query verification mismatch workspace=%s pending=%s", workspace_id, pending.id)
+            finally:
+                finish_pending(db, pending, "executed")
 
         record = {
             **proposal,
@@ -782,6 +961,11 @@ def approve_pending_query(
             "token_usage": summarize_calls(previous_calls(proposal.get("token_usage")) + client_calls(verifier, verification_usage_start, "verification")),
             "executed_at": utc_now(),
         }
+        if cached_answer is not None:
+            record["token_usage"] = deepcopy(stored.get("token_usage"))
+            record["cache_hit"] = True
+        else:
+            record.pop("cache_hit", None)
 
         for transient in ("pending_id", "sql_hash", "expires_at", "repair_of"):
             record.pop(transient, None)
@@ -811,6 +995,21 @@ def approve_pending_query(
         except ChatMemoryError:
             memory_saved = False
             logger.exception("approved_conversation_memory_write_failed workspace=%s", workspace_id)
+
+        if cached_answer is not None and isinstance(cached_answer.get("presentation"), dict):
+            # Reuse the presentation built (and translated) for the first run.
+            presentation_data = deepcopy(cached_answer["presentation"])
+            presentation_saved = session_manager.set_history_presentation(
+                tenant_owner_id(user), workspace_id, record, presentation_data
+            )
+            if presentation_saved:
+                record["presentation"] = presentation_data
+            return {
+                "record": record,
+                "approved_memory_saved": memory_saved,
+                "presentation": presentation_data,
+                "presentation_saved": presentation_saved,
+            }
 
         # Build presentation data to match the UI behavior
         from apps.core.result_presentation import build_result_presentation, humanize_column
@@ -868,6 +1067,20 @@ def approve_pending_query(
         )
         if presentation_saved:
             record["presentation"] = presentation_data
+        if answer_key is not None and cached_answer is None:
+            cacheable = deepcopy(record)
+            cacheable.pop("presentation", None)
+            query_schema_cache.set_query(
+                answer_key,
+                {
+                    "record": cacheable,
+                    "presentation": deepcopy(presentation_data),
+                    "stored_at": datetime.now(timezone.utc).timestamp(),
+                },
+                tenant_id=answer_scope["tenant_id"],
+                workspace_id=workspace_id,
+                generation=answer_generation,
+            )
         return {
             "record": record,
             "approved_memory_saved": memory_saved,

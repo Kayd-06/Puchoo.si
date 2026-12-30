@@ -48,6 +48,8 @@ class SessionManager:
             **saved["profile"],
         }
         self.schema_snapshots: Dict[str, str] = {}
+        # schema key -> (tenant, variant, generation) for snapshots stored via set_schema
+        self._schema_stamps: Dict[str, tuple] = {}
         # Stores active proposal per workspace to avoid stale references
         self.active_proposals: Dict[str, Dict[str, Any]] = {}
         self._init_refresh_state()
@@ -155,7 +157,7 @@ class SessionManager:
                     self.workspaces.pop(workspace_id, None)
                     self.workspace_guardrails.pop(workspace_id, None)
                     self.query_history.pop(workspace_id, None)
-                    self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+                    self._drop_schema(workspace_id)
                     self.active_proposals.pop(workspace_id, None)
             for workspace in workspaces:
                 workspace_id = workspace["id"]
@@ -170,14 +172,65 @@ class SessionManager:
             self._tenant_refreshed_at[tenant_id] = self._clock()
             return [dict(workspace) for workspace in workspaces]
 
+    def _schema_tenant(self, workspace_id) -> str:
+        workspace = self.workspaces.get(workspace_id) or {}
+        return str(workspace.get("owner_user_id") or "")
+
+    @staticmethod
+    def _schema_variant() -> str:
+        """Settings that change the snapshot text are part of the cache key."""
+        from apps.core.data_privacy import schema_value_hints_enabled
+        return "hints" if schema_value_hints_enabled() else "nohints"
+
     @serialized
     def get_schema(self, workspace_id):
-        return self.schema_snapshots.get(f"schema_{workspace_id}")
+        key = f"schema_{workspace_id}"
+        stored = self.schema_snapshots.get(key)
+        if stored is None:
+            return None
+        from apps.core.cache import cache_enabled, query_schema_cache
+        if not cache_enabled():
+            return stored
+        tenant_id = self._schema_tenant(workspace_id)
+        fresh = query_schema_cache.get_schema(tenant_id, workspace_id, variant=self._schema_variant())
+        if fresh is not None:
+            return fresh
+        stamp = self._schema_stamps.get(key)
+        if stamp is not None:
+            # Stored through this cache, but the entry expired or was invalidated
+            # (possibly by another process or after switching away from Redis).
+            self.schema_snapshots.pop(key, None)
+            self._schema_stamps.pop(key, None)
+            return None
+        # Written straight into schema_snapshots (legacy path): keep serving it.
+        return stored
 
     @serialized
     def set_schema(self, workspace_id, schema):
-        if workspace_id in self.workspaces:
-            self.schema_snapshots[f"schema_{workspace_id}"] = schema
+        if workspace_id not in self.workspaces:
+            return
+        key = f"schema_{workspace_id}"
+        from apps.core.cache import cache_enabled, query_schema_cache
+        previous = self.get_schema(workspace_id) if cache_enabled() else None
+        self.schema_snapshots[key] = schema
+        if not cache_enabled():
+            return
+        tenant_id = self._schema_tenant(workspace_id)
+        if previous is not None and previous != schema:
+            # A refresh found a different schema (for example a live server
+            # database changed outside Puchoo.si): older answers are stale.
+            query_schema_cache.invalidate_workspace(workspace_id, tenant_id)
+        variant = self._schema_variant()
+        query_schema_cache.set_schema(tenant_id, workspace_id, schema, variant=variant)
+        self._schema_stamps[key] = (tenant_id, variant, query_schema_cache.generation(tenant_id, workspace_id))
+
+    def _drop_schema(self, workspace_id) -> None:
+        """Forget a workspace's cached schema and answers after its data changed."""
+        from apps.core.cache import query_schema_cache
+        self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+        # Managers built without __init__ (tests) may not carry the stamp map.
+        getattr(self, "_schema_stamps", {}).pop(f"schema_{workspace_id}", None)
+        query_schema_cache.invalidate_workspace(workspace_id, self._schema_tenant(workspace_id) or None)
 
     @serialized
     def get_history(self, workspace_id):
@@ -271,7 +324,7 @@ class SessionManager:
 
     def remove_workspace(self, workspace_id):
         from sqlalchemy import delete
-        from backend.models import Notification, PendingQuery, WorkspaceRecord
+        from backend.models import Notification, PendingQuery, WorkspaceCredential, WorkspaceRecord
         from backend.memory_deletions import enqueue
         from backend.source_blobs import delete_source
         removed = None
@@ -284,6 +337,7 @@ class SessionManager:
                 db.execute(delete(PendingQuery).where(
                     PendingQuery.workspace_id == workspace_id, PendingQuery.tenant_id == record.tenant_id))
                 db.execute(delete(Notification).where(Notification.resource_id == workspace_id))
+                db.execute(delete(WorkspaceCredential).where(WorkspaceCredential.workspace_id == workspace_id))
                 delete_source(db, workspace_id)
                 db.delete(record)
         with self._edit(db_action=action):
@@ -291,7 +345,7 @@ class SessionManager:
             self._invalidate_tenant_refresh(removed.get("owner_user_id") if removed else None)
             self.workspace_guardrails.pop(workspace_id, None)
             self.query_history.pop(workspace_id, None)
-            self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+            self._drop_schema(workspace_id)
             self.active_proposals.pop(workspace_id, None)
         uri = removed.get("database_uri") if isinstance(removed, dict) else None
         try:
@@ -342,7 +396,7 @@ class SessionManager:
         with self._edit(workspace_id, action):
             if workspace_id not in self.workspaces:
                 raise ValueError("Workspace was removed")
-            self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+            self._drop_schema(workspace_id)
             self.active_proposals.pop(workspace_id, None)
             self._invalidate_tenant_refresh(tenant_id)
         try:
@@ -407,7 +461,7 @@ class SessionManager:
             self.workspace_guardrails.pop(source_id, None)
             self.query_history.pop(source_id, None)
             for workspace_id in (source_id, target_id):
-                self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+                self._drop_schema(workspace_id)
                 self.active_proposals.pop(workspace_id, None)
             self._invalidate_tenant_refresh(tenant_id)
         try:
@@ -498,7 +552,7 @@ class SessionManager:
                 raise ValueError("Server connections are reconnected, not re-uploaded")
             previous["file"] = self._managed_file(workspace)
             updated = {key: value for key, value in workspace.items()
-                       if key not in SAFE_METADATA_KEYS and key != "connect_args"}
+                       if (key not in SAFE_METADATA_KEYS or key == "semantic_config") and key != "connect_args"}
             updated.update(
                 database_uri=new_uri,
                 source_ref=new_path,
@@ -507,7 +561,7 @@ class SessionManager:
                 availability="available",
             )
             self.workspaces[workspace_id] = updated
-            self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+            self._drop_schema(workspace_id)
             self.active_proposals.pop(workspace_id, None)
             self._invalidate_tenant_refresh(tenant_id)
         try:
@@ -529,7 +583,8 @@ class SessionManager:
         """Commit account/source deletion together, then discard derived local state."""
         from sqlalchemy import delete, func, select
         from backend import database
-        from backend.models import User, WorkspaceRecord
+        from backend.encryption import delete_tenant_key
+        from backend.models import User, WorkspaceCredential, WorkspaceRecord
         from backend.memory_deletions import enqueue
         from backend.source_blobs import delete_tenant_sources
         from apps.core.workspaces import delete_workspace_files
@@ -541,8 +596,10 @@ class SessionManager:
                 enqueue(db, tenant_id, record.id)
                 if record.source_type != "server" and record.source_ref:
                     uris.add(f"sqlite:///{record.source_ref}")
-            # Stored file copies go with the organization (the FK cascade does too).
+            # Stored file copies, encrypted credentials, and org encryption key go with the organization.
             delete_tenant_sources(db, tenant_id)
+            db.execute(delete(WorkspaceCredential).where(WorkspaceCredential.tenant_id == tenant_id))
+            delete_tenant_key(db, tenant_id)
             # Match the canonical tenant policy, including legacy institution members.
             removed_accounts = db.execute(delete(User).where(func.coalesce(
                 User.workspace_owner_id, User.institute_owner_id, User.id,
@@ -556,7 +613,7 @@ class SessionManager:
             self.workspaces.pop(workspace_id, None)
             self.workspace_guardrails.pop(workspace_id, None)
             self.query_history.pop(workspace_id, None)
-            self.schema_snapshots.pop(f"schema_{workspace_id}", None)
+            self._drop_schema(workspace_id)
             self.active_proposals.pop(workspace_id, None)
         self._invalidate_tenant_refresh(tenant_id)
         self.save()
@@ -653,6 +710,38 @@ class SessionManager:
             **self.DEFAULT_GUARDRAILS,
             **self.workspace_guardrails.get(workspace_id, {}),
         }
+
+    @serialized
+    def get_semantic_config(self, workspace_id: str):
+        """Return the validated workspace semantic layer configuration."""
+        from apps.core.semantic_layer import WorkspaceSemanticConfig
+
+        workspace = self.workspaces.get(workspace_id)
+        if not workspace:
+            return WorkspaceSemanticConfig()
+        raw = workspace.get("semantic_config")
+        if not raw:
+            return WorkspaceSemanticConfig()
+        try:
+            return WorkspaceSemanticConfig.from_dict(raw)
+        except ValueError:
+            logger.warning("invalid_workspace_semantic_config workspace_id=%s", workspace_id)
+            return WorkspaceSemanticConfig()
+
+    @serialized
+    def set_semantic_config(self, workspace_id: str, config: Any) -> Dict[str, Any]:
+        """Validate and durably persist a workspace's semantic layer configuration."""
+        from apps.core.semantic_layer import WorkspaceSemanticConfig
+
+        validated = WorkspaceSemanticConfig.from_dict(config)
+        serialized_config = validated.to_dict()
+        with self._edit(workspace_id):
+            workspace = self.workspaces.get(workspace_id)
+            if not workspace:
+                raise ValueError("Workspace not found")
+            workspace["semantic_config"] = serialized_config
+        return serialized_config
+
 
 # One singleton/owner per API process; run one API worker.
 session_manager = SessionManager()

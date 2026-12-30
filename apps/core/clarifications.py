@@ -1,15 +1,39 @@
 """Validated, stateless clarification choices; never erase the original filters."""
+import re
+
 from apps.core.llm_client import question_clarification
 from apps.core.question_text import replace_outside_literals
+from apps.core.semantic_layer import WorkspaceSemanticConfig, resolve_entities
 
 
-def resolve_clarifications(schema: str, question: str, answers: list[dict]):
+def _next_clarification(
+    schema: str,
+    question: str,
+    semantic_config: WorkspaceSemanticConfig | None = None,
+):
+    clarification = question_clarification(schema, question)
+    if clarification and clarification.get("reason") == "concept_not_in_data":
+        return clarification
+    if semantic_config and not semantic_config.is_empty():
+        resolution = resolve_entities(question, semantic_config, schema=schema)
+        if resolution.ambiguous and resolution.clarification:
+            return resolution.clarification
+    return clarification
+
+
+def resolve_clarifications(
+    schema: str,
+    question: str,
+    answers: list[dict],
+    *,
+    semantic_config: WorkspaceSemanticConfig | None = None,
+):
     """Replay only choices actually offered for the current scoped question.
 
     Choices requesting rules are not rules. Return a new actionable instruction
     rather than executing with guessed thresholds or resubmitting the same choice.
     """
-    clarification = question_clarification(schema, question)
+    clarification = _next_clarification(schema, question, semantic_config=semantic_config)
     for index, answer in enumerate(answers):
         if (not clarification or answer["reason"] != clarification["reason"]
                 or answer["choice"] not in clarification.get("suggestions", [])):
@@ -19,6 +43,10 @@ def resolve_clarifications(schema: str, question: str, answers: list[dict]):
         if reason == "missing_time_definition" and choice.startswith("Use calendar "):
             # Change only the explicitly resolved calendar, not year/class/region.
             question = replace_outside_literals(question, r"\bfiscal\s+(year|quarter|month)\b", r"calendar \1")
+        elif reason == "ambiguous_entity":
+            entity_match = re.match(r"^Use\s+([a-zA-Z0-9_]+)\b", choice)
+            selected_entity = entity_match.group(1).lower() if entity_match else choice.removeprefix("Use ").strip()
+            question += "\nSelected entity: " + selected_entity
         elif reason == "ambiguous_education_metric":
             question += "\nSelected metric: " + choice.removeprefix("Use ")
             next_detail = ("education_rule_required", "State the exact threshold or comparison and time period for the selected metric. Edit the question using those rules instead of 'doing well' or 'needs attention'; keep your original class/date filters.")
@@ -39,7 +67,7 @@ def resolve_clarifications(schema: str, question: str, answers: list[dict]):
                 raise ValueError("Additional rules must be supplied in the question")
             clarification = {"reason": next_detail[0], "message": next_detail[1], "suggestions": []}
         else:
-            clarification = question_clarification(schema, question)
+            clarification = _next_clarification(schema, question, semantic_config=semantic_config)
             if clarification and clarification["reason"] == reason:
                 # No blanket bypass: a new detail request cannot authorize SQL.
                 clarification = {"reason": "additional_definition_required", "message": "Please rewrite the question with the exact selected definition and any remaining thresholds or periods. Keep all original filters.", "suggestions": []}
