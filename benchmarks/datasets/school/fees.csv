@@ -1,0 +1,13 @@
+fee_id,student_id,fee_type,amount_due,amount_paid,due_date,payment_status
+1,1,tuition,12000,12000,2026-10-10,paid
+2,2,tuition,12000,6000,2026-10-10,partial
+3,3,tuition,13000,13000,2026-10-10,paid
+4,4,tuition,13000,0,2026-10-10,unpaid
+5,5,tuition,14000,14000,2026-11-10,paid
+6,6,tuition,14000,0,2026-11-10,unpaid
+7,7,tuition,14000,7000,2026-11-10,partial
+8,8,tuition,13000,13000,2026-11-10,paid
+9,9,tuition,12000,0,2026-12-10,unpaid
+10,10,tuition,14000,14000,2026-12-10,paid
+11,2,transport,3000,0,2026-11-15,unpaid
+12,6,transport,3000,3000,2026-11-15,paid
