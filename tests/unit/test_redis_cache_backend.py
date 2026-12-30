@@ -330,3 +330,78 @@ def test_clear_removes_only_cache_namespace_data(fake):
 
     assert set(fake.data) == {"unrelated", "puchoo:jobs"}
     assert cache.generation("t", "w2") == 0
+
+
+def _session():
+    from apps.api.session import SessionManager
+
+    session = SessionManager.__new__(SessionManager)
+    session.workspaces = {"ws-session": {"id": "ws-session", "owner_user_id": "tenant-a"}}
+    session.schema_snapshots = {}
+    session._schema_stamps = {}
+    return session
+
+
+@pytest.mark.parametrize("tenant", ["tenant-a", None])
+def test_session_drops_snapshot_after_remote_redis_invalidation(fake, monkeypatch, tenant):
+    from apps.core import cache as cache_module
+
+    first = QuerySchemaCache()
+    second = QuerySchemaCache()
+    monkeypatch.setattr(cache_module, "query_schema_cache", first)
+    session = _session()
+    key = "schema_ws-session"
+
+    session.set_schema("ws-session", "Table: old")
+    assert session.get_schema("ws-session") == "Table: old"
+    assert key in session._schema_stamps
+
+    second.invalidate_workspace("ws-session", tenant)
+
+    assert first.get_schema("tenant-a", "ws-session", variant=session._schema_variant()) is None
+    assert session.get_schema("ws-session") is None
+    assert key not in session.schema_snapshots
+    assert key not in session._schema_stamps
+
+    session.set_schema("ws-session", "Table: new")
+    assert session.get_schema("ws-session") == "Table: new"
+
+
+def test_session_drops_snapshot_after_redis_fallback(fake, monkeypatch):
+    from apps.core import cache as cache_module
+
+    cache = QuerySchemaCache()
+    monkeypatch.setattr(cache_module, "query_schema_cache", cache)
+    session = _session()
+    session.set_schema("ws-session", "Table: old")
+    fake.broken = True
+    assert session.get_schema("ws-session") is None
+    assert "schema_ws-session" not in session.schema_snapshots
+
+
+def test_session_keeps_legacy_snapshot_without_stamp_with_redis(fake, monkeypatch):
+    from apps.core import cache as cache_module
+
+    cache = QuerySchemaCache()
+    monkeypatch.setattr(cache_module, "query_schema_cache", cache)
+    session = _session()
+    session.schema_snapshots["schema_ws-session"] = "Table: legacy"
+    cache.invalidate_workspace("ws-session", "tenant-a")
+    assert session.get_schema("ws-session") == "Table: legacy"
+
+
+def test_reading_generation_registers_tenant_before_storing(fake, monkeypatch):
+    first = QuerySchemaCache()
+    second = QuerySchemaCache()
+    generation = first.generation("tenant-a", "ws-started")
+    answer_key = first.query_key(
+        "answer", tenant_id="tenant-b", workspace_id="ws-started", role="owner", question="total", language=None
+    )
+
+    second.invalidate_workspace("ws-started")
+
+    assert first.set_schema("tenant-a", "ws-started", "stale", generation=generation) is False
+    assert first.set_query(
+        answer_key, {"rows": [1]}, tenant_id="tenant-b", workspace_id="ws-started", generation=generation
+    ) is False
+    assert first.generation("tenant-a", "ws-started") == generation + 1

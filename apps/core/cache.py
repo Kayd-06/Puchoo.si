@@ -301,8 +301,12 @@ class QuerySchemaCache:
             if state is not None:
                 if state.active:
                     try:
-                        from apps.core.redis_cache import GENERATION_NAMESPACE
+                        from apps.core.redis_cache import GENERATION_NAMESPACE, TENANT_NAMESPACE
 
+                        # Register first, so another process can invalidate work
+                        # that has started but has not stored a result yet.
+                        mapping = TENANT_NAMESPACE + _part(key[1]) + "|" + _part(key[0])
+                        state.client.set(mapping, json.dumps(key[0], ensure_ascii=False))
                         raw = state.client.get(_generation_key(GENERATION_NAMESPACE, key))
                         value = int(raw) if raw is not None else 0
                         self._redis_seen[key] = value
