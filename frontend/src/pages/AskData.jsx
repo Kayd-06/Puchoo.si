@@ -16,6 +16,7 @@ import {
   Database,
   Download,
   LoaderCircle,
+  Mail,
   MessageSquarePlus,
   Mic,
   Pause,
@@ -32,6 +33,8 @@ import { can } from '../auth/capabilities';
 import CalculatingStatus from '../components/CalculatingStatus';
 import LightPixelEqualizer from '../components/LightPixelEqualizer';
 import ResultGenerationPreview from '../components/ResultGenerationPreview';
+import RemindAllModal from '../components/RemindAllModal';
+import { countRemindableRows } from '../utils/reminders';
 import SharedDataEmptyState from '../components/workspace/SharedDataEmptyState';
 import ReuploadSourceNotice, { needsReupload } from '../components/workspace/ReuploadSourceNotice';
 import {
@@ -721,6 +724,7 @@ export default function AskData() {
   const [loading, setLoading] = useChatState(scope, activeWorkspaceId, 'loading', false, false);
   const [result, setResult] = useChatState(scope, activeWorkspaceId, 'result', null);
   const [error, setError] = useState('');
+  const [showRemindModal, setShowRemindModal] = useState(false);
   const [analysisState, setAnalysisState] = useState({ identity, items: [] });
   const analyses = analysisState.identity === identity ? analysisState.items : [];
   const analysisCopy = analysisLabels(
@@ -1880,6 +1884,21 @@ export default function AskData() {
                   <p className="result-empty">{resultLabels.no_rows}</p>
                 )}
               </div>
+              {result.record.rows?.length > 0 && can(user, 'query_workspace') && (
+                <div className="remind-all-footer">
+                  <p className="remind-all-footer-hint">
+                    Send personalized email reminders to people in this result table.
+                  </p>
+                  <button
+                    type="button"
+                    className="remind-all-trigger"
+                    onClick={() => setShowRemindModal(true)}
+                  >
+                    <Mail size={14} /> Remind all (
+                    {countRemindableRows(result.record.columns, result.record.rows)})
+                  </button>
+                </div>
+              )}
             </section>
 
             <div ref={chartSectionRef} className="result-chart-anchor" tabIndex={-1}>
@@ -1904,6 +1923,14 @@ export default function AskData() {
             </div>
           </div>
         </section>
+      )}
+      {showRemindModal && result?.record?.rows?.length > 0 && (
+        <RemindAllModal
+          workspaceId={activeWorkspaceId}
+          columns={result.record.columns}
+          rows={result.record.rows}
+          onClose={() => setShowRemindModal(false)}
+        />
       )}
     </div>
   );
