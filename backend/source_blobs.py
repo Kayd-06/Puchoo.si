@@ -27,6 +27,13 @@ from pathlib import Path
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from backend.encryption import (
+    ENVELOPE_VERSION,
+    EncryptionError,
+    decrypt_for_tenant,
+    encrypt_for_tenant,
+    get_key_provider,
+)
 from backend.models import WorkspaceRecord, WorkspaceSourceBlob
 
 logger = logging.getLogger(__name__)
@@ -114,9 +121,17 @@ def store_source(db: Session, *, workspace_id: str, tenant_id: str, database_fil
     compressed = zlib.compress(raw, 6)
     metadata_file = _metadata_path(database_file)
     metadata = zlib.compress(metadata_file.read_bytes(), 6) if metadata_file.is_file() else None
-    if len(compressed) + len(metadata or b"") > max_stored_bytes():
+    stored_content, encrypted = encrypt_for_tenant(
+        db, compressed, tenant_id=tenant_id, workspace_id=workspace_id, purpose="source_blob"
+    )
+    stored_metadata = None
+    if metadata is not None:
+        stored_metadata, _ = encrypt_for_tenant(
+            db, metadata, tenant_id=tenant_id, workspace_id=workspace_id, purpose="report_metadata"
+        )
+    if len(stored_content) + len(stored_metadata or b"") > max_stored_bytes():
         # The source still works until the next restart; the UI then offers a re-upload.
-        logger.warning("source_blob_too_large workspace=%s bytes=%s", workspace_id, len(compressed))
+        logger.warning("source_blob_too_large workspace=%s bytes=%s", workspace_id, len(stored_content))
         db.execute(delete(WorkspaceSourceBlob).where(WorkspaceSourceBlob.workspace_id == workspace_id))
         return StoreResult(False, "too_large")
     blob = db.get(WorkspaceSourceBlob, workspace_id)
@@ -125,12 +140,19 @@ def store_source(db: Session, *, workspace_id: str, tenant_id: str, database_fil
     if blob is None:
         blob = WorkspaceSourceBlob(workspace_id=workspace_id, tenant_id=tenant_id)
         db.add(blob)
-    blob.content = compressed
-    blob.report_metadata = metadata
+    blob.content = stored_content
+    blob.report_metadata = stored_metadata
     blob.size_bytes = len(raw)
     blob.sha256 = hashlib.sha256(raw).hexdigest()
+    blob.encryption_version = ENVELOPE_VERSION if encrypted else 0
     db.flush()
-    logger.info("source_blob_stored workspace=%s bytes=%s compressed=%s", workspace_id, len(raw), len(compressed))
+    logger.info(
+        "source_blob_stored workspace=%s bytes=%s stored=%s encrypted=%s",
+        workspace_id,
+        len(raw),
+        len(stored_content),
+        encrypted,
+    )
     return StoreResult(True)
 
 
@@ -184,20 +206,68 @@ def restore_source(db: Session, record: WorkspaceRecord) -> Path | None:
     with _restore_lock:
         if not target.is_file():
             try:
-                raw = zlib.decompress(blob.content)
+                compressed_content, content_was_encrypted = decrypt_for_tenant(
+                    db,
+                    blob.content,
+                    tenant_id=record.tenant_id,
+                    workspace_id=record.id,
+                    purpose="source_blob",
+                )
+            except EncryptionError:
+                logger.warning("source_blob_decrypt_failed workspace=%s", record.id)
+                return None
+            try:
+                raw = zlib.decompress(compressed_content)
             except zlib.error:
                 logger.warning("source_blob_corrupt workspace=%s", record.id)
                 return None
             if hashlib.sha256(raw).hexdigest() != blob.sha256:
                 logger.warning("source_blob_checksum_mismatch workspace=%s", record.id)
                 return None
+            compressed_metadata = None
+            metadata_was_encrypted = True
+            if blob.report_metadata:
+                try:
+                    compressed_metadata, metadata_was_encrypted = decrypt_for_tenant(
+                        db,
+                        blob.report_metadata,
+                        tenant_id=record.tenant_id,
+                        workspace_id=record.id,
+                        purpose="report_metadata",
+                    )
+                except EncryptionError:
+                    logger.warning("source_blob_metadata_decrypt_failed workspace=%s", record.id)
+                    return None
             try:
-                if blob.report_metadata:
-                    _atomic_write(_metadata_path(target), zlib.decompress(blob.report_metadata))
+                if compressed_metadata is not None:
+                    _atomic_write(_metadata_path(target), zlib.decompress(compressed_metadata))
                 _atomic_write(target, raw)
             except (OSError, zlib.error):
                 logger.warning("source_blob_restore_failed workspace=%s", record.id)
                 return None
+            # Lazy migration: encrypt legacy plaintext blobs on read once a master key is configured.
+            provider = get_key_provider()
+            if provider is not None and (not content_was_encrypted or (compressed_metadata is not None and not metadata_was_encrypted)):
+                if not content_was_encrypted:
+                    blob.content, _ = encrypt_for_tenant(
+                        db,
+                        compressed_content,
+                        tenant_id=record.tenant_id,
+                        workspace_id=record.id,
+                        purpose="source_blob",
+                        provider=provider,
+                    )
+                if compressed_metadata is not None and not metadata_was_encrypted:
+                    blob.report_metadata, _ = encrypt_for_tenant(
+                        db,
+                        compressed_metadata,
+                        tenant_id=record.tenant_id,
+                        workspace_id=record.id,
+                        purpose="report_metadata",
+                        provider=provider,
+                    )
+                blob.encryption_version = ENVELOPE_VERSION
+                db.flush()
             logger.info("source_blob_restored workspace=%s bytes=%s", record.id, len(raw))
     if record.source_ref != str(target):
         record.source_ref = str(target)

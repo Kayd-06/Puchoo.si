@@ -271,7 +271,7 @@ class SessionManager:
 
     def remove_workspace(self, workspace_id):
         from sqlalchemy import delete
-        from backend.models import Notification, PendingQuery, WorkspaceRecord
+        from backend.models import Notification, PendingQuery, WorkspaceCredential, WorkspaceRecord
         from backend.memory_deletions import enqueue
         from backend.source_blobs import delete_source
         removed = None
@@ -284,6 +284,7 @@ class SessionManager:
                 db.execute(delete(PendingQuery).where(
                     PendingQuery.workspace_id == workspace_id, PendingQuery.tenant_id == record.tenant_id))
                 db.execute(delete(Notification).where(Notification.resource_id == workspace_id))
+                db.execute(delete(WorkspaceCredential).where(WorkspaceCredential.workspace_id == workspace_id))
                 delete_source(db, workspace_id)
                 db.delete(record)
         with self._edit(db_action=action):
@@ -529,7 +530,8 @@ class SessionManager:
         """Commit account/source deletion together, then discard derived local state."""
         from sqlalchemy import delete, func, select
         from backend import database
-        from backend.models import User, WorkspaceRecord
+        from backend.encryption import delete_tenant_key
+        from backend.models import User, WorkspaceCredential, WorkspaceRecord
         from backend.memory_deletions import enqueue
         from backend.source_blobs import delete_tenant_sources
         from apps.core.workspaces import delete_workspace_files
@@ -541,8 +543,10 @@ class SessionManager:
                 enqueue(db, tenant_id, record.id)
                 if record.source_type != "server" and record.source_ref:
                     uris.add(f"sqlite:///{record.source_ref}")
-            # Stored file copies go with the organization (the FK cascade does too).
+            # Stored file copies, encrypted credentials, and org encryption key go with the organization.
             delete_tenant_sources(db, tenant_id)
+            db.execute(delete(WorkspaceCredential).where(WorkspaceCredential.tenant_id == tenant_id))
+            delete_tenant_key(db, tenant_id)
             # Match the canonical tenant policy, including legacy institution members.
             removed_accounts = db.execute(delete(User).where(func.coalesce(
                 User.workspace_owner_id, User.institute_owner_id, User.id,
