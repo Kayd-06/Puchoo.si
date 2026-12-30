@@ -1,5 +1,6 @@
 import { splitAnalyses } from '../utils/splitAnalyses';
 import { analysisLabels } from '../utils/analysisLanguage';
+import { findLanguage, languageLabel, speechLanguageOrFallback } from '../utils/languages';
 import { chartExportData } from '../utils/resultCharts';
 import { universePolicy } from '../utils/universePolicy';
 import { paintLightDataField } from '../utils/lightDataField';
@@ -77,18 +78,6 @@ const DEFAULT_RESULT_LABELS = {
 // is not an accepted STT upload format, so that recording is converted to WAV
 // before it leaves the browser.
 const GNANI_RECORDING_MIME_TYPES = ['audio/ogg;codecs=opus', 'audio/mp4'];
-const VOICE_LANGUAGES = [
-  { code: 'en-IN', label: 'English' },
-  { code: 'hi-IN', label: 'हिन्दी' },
-  { code: 'bn-IN', label: 'বাংলা' },
-  { code: 'gu-IN', label: 'ગુજરાતી' },
-  { code: 'kn-IN', label: 'ಕನ್ನಡ' },
-  { code: 'ml-IN', label: 'മലയാളം' },
-  { code: 'mr-IN', label: 'मराठी' },
-  { code: 'pa-IN', label: 'ਪੰਜਾਬੀ' },
-  { code: 'ta-IN', label: 'தமிழ்' },
-  { code: 'te-IN', label: 'తెలుగు' },
-];
 
 function encodeWav(audioBuffer) {
   const frameCount = audioBuffer.length;
@@ -186,9 +175,9 @@ export function resolveResultSpeechLanguage(result, questionLanguage) {
     result?.record?.language_code ||
     questionLanguage ||
     'en-IN';
-  return VOICE_LANGUAGES.some((language) => language.code === selectedLanguage)
-    ? selectedLanguage
-    : 'en-IN';
+  // Text-only languages (such as Odia or Urdu) have no Gnani voice, so read
+  // the answer aloud in English instead of sending an unsupported code.
+  return speechLanguageOrFallback(selectedLanguage);
 }
 
 export function isActiveResultSpeech(audioRef, audio, requestRef, requestId) {
@@ -1686,9 +1675,10 @@ export default function AskData() {
       )}
       {questionLanguage && (
         <p className="voice-language" role="status">
-          Question and answer language:{' '}
-          {VOICE_LANGUAGES.find((language) => language.code === questionLanguage)?.label ||
-            questionLanguage}
+          Question and answer language: {languageLabel(questionLanguage)}
+          {findLanguage(questionLanguage)?.voice === false
+            ? '. Voice playback is not available in this language, so answers are read aloud in English'
+            : ''}
           .
         </p>
       )}
