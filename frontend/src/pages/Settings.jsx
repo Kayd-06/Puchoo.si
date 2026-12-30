@@ -9,6 +9,7 @@ import OrganizationDeletePanel from '../components/workspace/OrganizationDeleteP
 import DeleteDataSourcePanel from '../components/workspace/DeleteDataSourcePanel';
 import CompanyFilesPanel from '../components/workspace/CompanyFilesPanel';
 import WorkspaceInvitePanel from '../components/workspace/WorkspaceInvitePanel';
+import TemporaryAccessPanel from '../components/workspace/TemporaryAccessPanel';
 import { can } from '../auth/capabilities';
 
 export default function Settings() {
@@ -59,9 +60,10 @@ export default function Settings() {
             <OrganizationDeletePanel key={activeWorkspace?.id || 'no-source'} />
           )}
         </div>
-        {can(user, 'administer_workspace') && (
+        {(can(user, 'administer_workspace') || user?.workspace_type !== 'personal') && (
           <div className="settings-team-column">
-            <WorkspaceInvitePanel />
+            {can(user, 'administer_workspace') && <WorkspaceInvitePanel />}
+            {user?.workspace_type !== 'personal' && <TemporaryAccessPanel />}
           </div>
         )}
       </div>

@@ -66,11 +66,25 @@ def tenant_id_for(user: User) -> str:
     return user.workspace_owner_id or user.institute_owner_id or user.id
 
 
-def effective_role(user: User) -> EffectiveRole:
+def base_role(user: User) -> EffectiveRole:
+    """Return the user permanent workspace role without temporary elevations."""
     if tenant_id_for(user) == user.id:
         return "owner"
     candidate = user.workspace_role or "viewer"
     return candidate if candidate in get_args(EffectiveRole) else "viewer"
+
+
+def effective_role(user: User) -> EffectiveRole:
+    """Return the user effective role, honoring any active non-expired temporary grant."""
+    permanent = base_role(user)
+    if permanent in {"owner", "admin"}:
+        return permanent
+    from backend.temporary_roles import active_temporary_grant
+
+    grant = active_temporary_grant(user)
+    if grant is not None and grant.requested_role in get_args(EffectiveRole):
+        return grant.requested_role  # type: ignore[return-value]
+    return permanent
 
 
 def capabilities_for(user: User) -> AccountCapabilities:
