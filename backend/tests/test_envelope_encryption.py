@@ -438,14 +438,14 @@ def test_migration_0019_upgrade_and_downgrade_roundtrip():
     from alembic import command
 
     config = database._alembic_config()
-    command.downgrade(config, "20261121_0018")
+    command.downgrade(config, "20261225_0020")
     tables_down = set(inspect(database.engine).get_table_names())
     assert "tenant_encryption_keys" not in tables_down
     assert "workspace_credentials" not in tables_down
     blob_cols_down = {c["name"] for c in inspect(database.engine).get_columns("workspace_source_blobs")}
     assert "encryption_version" not in blob_cols_down
 
-    command.upgrade(config, "20261230_0019")
+    command.upgrade(config, "20261230_0021")
     tables_up = set(inspect(database.engine).get_table_names())
     assert {"tenant_encryption_keys", "workspace_credentials"} <= tables_up
     blob_cols_up = {c["name"] for c in inspect(database.engine).get_columns("workspace_source_blobs")}
