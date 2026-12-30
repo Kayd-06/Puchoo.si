@@ -196,8 +196,9 @@ class SessionManager:
         if fresh is not None:
             return fresh
         stamp = self._schema_stamps.get(key)
-        if stamp is not None and stamp[2] == query_schema_cache.generation(tenant_id, workspace_id):
-            # Stored through this cache, same data version, but the entry expired.
+        if stamp is not None:
+            # Stored through this cache, but the entry expired or was invalidated
+            # (possibly by another process or after switching away from Redis).
             self.schema_snapshots.pop(key, None)
             self._schema_stamps.pop(key, None)
             return None

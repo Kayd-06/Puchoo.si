@@ -1,0 +1,42 @@
+# Optional local Redis and background worker. This file is not used by default.
+# Start: docker compose -f docker-compose.redis.yml up
+# Stop:  docker compose -f docker-compose.redis.yml down
+
+name: puchoo-redis-local
+
+services:
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory-policy", "noeviction"]
+    ports:
+      - "127.0.0.1:6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    # No Dockerfile is included. This local worker installs dependencies at startup.
+    # Mount only source folders so local .env files are not copied into the container.
+    image: python:3.11-slim
+    working_dir: /app
+    init: true
+    environment:
+      PUCHOO_REDIS_URL: redis://redis:6379/0
+      PYTHONUNBUFFERED: "1"
+      PYTHONDONTWRITEBYTECODE: "1"
+    volumes:
+      - ./apps:/app/apps:ro
+    command:
+      - sh
+      - -c
+      - pip install --no-cache-dir "redis>=5.0,<9" python-dotenv && exec python -m apps.core.jobs
+    depends_on:
+      redis:
+        condition: service_healthy
+
+volumes:
+  redis-data:
