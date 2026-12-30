@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from apps.core.semantic_layer import WorkspaceSemanticConfig, parse_schema, resolve_entities
+from apps.core.schema_synonyms import synonym_matches
 
 
 @dataclass(frozen=True)
@@ -108,10 +109,14 @@ def classify_question_scope(
     question_tokens = _tokens(question)
     resolution = resolve_entities(question, semantic_config, schema=schema) if semantic_config else None
     has_entity_anchor = bool(resolution and (resolution.matched_entities or resolution.ambiguous))
-    has_schema_anchor = bool(question_tokens & schema_tokens) or has_entity_anchor
+    synonym_words = {
+        word for match in synonym_matches(schema, question) for word in _variants(match.user_word)
+    }
+    has_schema_anchor = bool(question_tokens & schema_tokens) or has_entity_anchor or bool(question_tokens & synonym_words)
     has_analytics_intent = bool(_ANALYTICS_PATTERN.search(question))
     unmatched_tokens = {
-        token for token in question_tokens if not (_variants(token) & schema_tokens)
+        token for token in question_tokens
+        if not (_variants(token) & schema_tokens) and not (_variants(token) & synonym_words)
     }
 
     if has_schema_anchor and (has_analytics_intent or not unmatched_tokens):

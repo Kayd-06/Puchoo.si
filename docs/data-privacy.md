@@ -21,7 +21,7 @@ Categorical hints read real values, so they are filtered: a value with a digit,
 an email, or more than 40 characters is dropped, and tables imported from
 financial reports (Tally) never get hints. Once a company holds any Tally
 report, none of its tables get hints. `PUCHOO_SCHEMA_VALUE_HINTS=0` turns
-hints off everywhere.
+hints off everywhere. Label columns such as `grade`, `section` and `subject` also get hints, and may show short labels with a small number such as `'Grade 10'`. Columns that look personal or like identifiers (names, emails, phones, `*_id`) never get hints.
 
 Table names are part of the schema, so they are sent with every question. A
 Tally report's table is named after the report type (for example

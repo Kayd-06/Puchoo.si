@@ -32,6 +32,7 @@ from apps.core.verification import get_verifier, verification_unavailable
 from apps.core.question_scope import classify_question_scope
 from apps.core.workspaces import get_schema_catalog, get_schema_snapshot
 from apps.core.sarvam_client import SarvamClient, SarvamConfigurationError, MAX_TRANSLATION_CHARS
+from apps.core.indian_languages import SARVAM_TRANSLATION_LANGUAGE_CODES, normalize_language_code
 from apps.core.semantic_layer import (
     build_query_plan,
     focus_schema_for_question,
@@ -126,33 +127,19 @@ def _schema_for_tables(schema: str, selected_tables: list[str]) -> str:
 
 
 
-# Gnani (speech) and Sarvam (translation) both use BCP-47 "xx-IN" codes, so
-# most codes pass straight through. These aliases cover the variants either
-# side, or the browser, may send.
-_LANGUAGE_ALIASES = {
-    "or": "od",  # Odia: ISO 639-1 "or", Sarvam uses "od-IN"
-}
-
-
 def to_sarvam_language(language_code: str | None) -> str | None:
     """Map a Gnani/browser language code to the code Sarvam translation expects.
 
-    Returns None for English or anything that is not a usable language code, so
-    callers skip translation instead of sending Sarvam a code it rejects.
+    Returns None for English, anything that is not a usable language code, or a
+    language Sarvam Translate does not support, so callers skip translation
+    instead of sending Sarvam a code it rejects. All 22 scheduled Indian
+    languages are accepted, including text-only ones such as Odia and Urdu.
     """
 
-    if not isinstance(language_code, str):
+    normalized = normalize_language_code(language_code)
+    if normalized is None or normalized not in SARVAM_TRANSLATION_LANGUAGE_CODES:
         return None
-    raw = language_code.strip().replace("_", "-")
-    if not raw:
-        return None
-    parts = raw.split("-")
-    language = _LANGUAGE_ALIASES.get(parts[0].lower(), parts[0].lower())
-    region = parts[1].upper() if len(parts) > 1 else "IN"
-    if region == "EN":  # Gnani "hi-en" (Hinglish) -> translate as Hindi
-        region = "IN"
-    normalized = f"{language}-{region}"
-    if len(parts) > 2 or not re.fullmatch(r"[a-z]{2,3}-[A-Z]{2}", normalized) or language == "en":
+    if normalized.startswith("en-"):
         return None
     return normalized
 
@@ -167,6 +154,7 @@ def _infer_indic_language(question: str) -> str | None:
     """Best-effort script detection for typed questions without a voice language code."""
 
     script_languages = (
+        (r"[\u09f0\u09f1]", "as-IN"),  # Assamese letters ra (ৰ) and wa (ৱ)
         (r"[\u0980-\u09ff]", "bn-IN"),  # Bengali
         (r"[\u0a00-\u0a7f]", "pa-IN"),  # Gurmukhi / Punjabi
         (r"[\u0a80-\u0aff]", "gu-IN"),  # Gujarati
@@ -177,6 +165,8 @@ def _infer_indic_language(question: str) -> str | None:
         (r"[\u0d00-\u0d7f]", "ml-IN"),  # Malayalam
         (r"[\u0600-\u06ff]", "ur-IN"),  # Urdu
         (r"[\u0900-\u097f]", "hi-IN"),  # Devanagari / Hindi default
+        (r"[\u1c50-\u1c7f]", "sat-IN"),  # Ol Chiki / Santali
+        (r"[\uabc0-\uabff]", "mni-IN"),  # Meitei Mayek / Manipuri
     )
     return next((language for pattern, language in script_languages if re.search(pattern, question)), None)
 
