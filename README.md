@@ -111,6 +111,54 @@ Analytics requests use disclosed defaults for routine sales metrics, active cust
 - Server database credentials remain in process memory; server sources require reconnection after restart.
 - Runtime state lives under configured paths, including the application database and `.pucho`. Keep these private and outside the served frontend directory.
 
+## Optional Redis cache and background worker
+
+By default, Puchoo.si keeps workspace schemas and repeated query answers in the memory of one process. To share this cache between processes, set `PUCHOO_REDIS_URL` in the environment and restart the API:
+
+```bash
+export PUCHOO_REDIS_URL=redis://localhost:6379/0
+```
+
+`PUCHOO_REDIS_URL` is the preferred setting. `REDIS_URL` is used only when `PUCHOO_REDIS_URL` is not set. If neither is set, the application behaves as before. `PUCHOO_CACHE_ENABLED=off` still turns the caches off.
+
+Redis stores cache values as JSON with the existing schema and query time limits. The cache-wide `clear()` operation removes only Puchoo.si cache keys. If Redis is unavailable at startup, the API logs a warning and uses memory instead. If Redis fails while the API is running, that cache also switches to memory and stays there until the API restarts, so API requests can continue.
+
+Processes share cached data and invalidation only when they all use the same Redis database. Redis keeps a change counter for each workspace, and invalidating a workspace updates that counter and removes its cached entries. Each stored entry also records which tenant owns the workspace, so another process can invalidate a workspace even when it was not given a tenant id. If no tenant id is given and no process has recorded that workspace, Redis cannot know which tenant to invalidate; pass the tenant id when possible.
+
+If Redis is down when a workspace changes, the change may not reach the shared cache. Other processes can then keep older shared entries until their time limit ends. The two application callers usually pass the tenant id, but one of them can omit it when the workspace is not loaded in its process.
+
+Sharing this cache does not share uploaded files, user sessions, or other application state. Keep running one API worker as described under [Backup and recovery](#backup-and-recovery). Do not expose Redis to the public internet. The cache can contain schema text and query answers, so use authentication and TLS for any Redis server outside your machine. Do not enable an eviction policy that deletes keys without an expiry, because the change counters and queued jobs have no expiry.
+
+### Background worker
+
+`apps.core.jobs.enqueue(job_type, payload)` adds a JSON job to the Redis list `puchoo:jobs`. Without Redis, or when Redis cannot be reached, the same registered handler runs immediately in the calling process. Only a harmless `ping` handler is registered by default.
+
+```bash
+python -m apps.core.jobs            # keep processing jobs
+python -m apps.core.jobs --ping     # send a test ping job
+python -m apps.core.jobs --burst    # process waiting jobs, then exit
+```
+
+To add a job type, register a handler with `@register("name")` in `apps/core/jobs.py`, or import the module that registers it there, so both the API and the worker know about it. The queue processes jobs in first-in, first-out order. A failed job is logged by error type and is not retried. If a worker stops in the middle of a job, that job is lost.
+
+File uploads, Tally imports, and other API requests do not use this queue. Uploads remain synchronous because they return the workspace immediately, and sessions are kept in a single process.
+
+### Local Docker Compose
+
+Start an optional local Redis server and worker from the repository root:
+
+```bash
+docker compose -f docker-compose.redis.yml up
+```
+
+Redis is available only on `127.0.0.1:6379` and keeps its data in a Docker volume. To run the API on your machine with this Redis server, set `PUCHOO_REDIS_URL=redis://localhost:6379/0`. The Compose worker installs a minimal set of packages each time it starts. Install the full requirements for the worker if your own handlers need them. To start only Redis:
+
+```bash
+docker compose -f docker-compose.redis.yml up -d redis
+```
+
+Stop these local services with `docker compose -f docker-compose.redis.yml down`.
+
 ## Responsive interface
 
 Phone and tablet layouts below 1024px use a workspace drawer for navigation and active-source switching. Larger screens retain the sidebar. Account forms, settings, source connections, and results reflow for narrow screens; wide query tables scroll within their result cards. Touch controls, keyboard focus handling, and safe-area spacing support compact devices without changing role permissions.

@@ -20,6 +20,7 @@ Safety rules baked into the keys and invalidation:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import threading
@@ -42,6 +43,8 @@ DEFAULT_QUERY_TTL_SECONDS = 300.0
 DEFAULT_QUERY_MAX_ENTRIES = 512
 
 _OFF_VALUES = {"0", "off", "false", "no", "disabled"}
+
+logger = logging.getLogger(__name__)
 
 
 def cache_enabled() -> bool:
@@ -194,11 +197,64 @@ class QuerySchemaCache:
         # workspace id -> tenant id, learned when a schema is stored, so the
         # legacy session cache (keyed by workspace id only) can be scoped too.
         self._workspace_tenants: dict[str, str] = {}
+        self._redis_state: Any = None
+        self._redis_unavailable = False
+        self._redis_fallback_started = False
+        self._redis_seen: dict[tuple[str, str], int] = {}
+        self._explicit_backends = schema_backend is not None and query_backend is not None
 
     # -- backends -----------------------------------------------------------
+    def _shared_redis(self) -> Any:
+        """Connect lazily to the optional shared Redis; None means local only."""
+
+        if self._redis_state is not None:
+            return self._redis_state
+        if self._redis_unavailable or self._explicit_backends:
+            return None
+        url = os.getenv("PUCHOO_REDIS_URL", "").strip() or os.getenv("REDIS_URL", "").strip()
+        if not url:
+            return None
+        with self._lock:
+            if self._redis_state is not None:
+                return self._redis_state
+            if self._redis_unavailable:
+                return None
+            try:
+                from apps.core.redis_cache import RedisState, connect_redis
+
+                self._redis_state = RedisState(connect_redis(url))
+            except Exception as exc:
+                # Never log the URL or exception message: both can contain credentials.
+                logger.warning("redis_cache_unavailable type=%s; using in-memory cache", type(exc).__name__)
+                self._redis_unavailable = True
+            return self._redis_state
+
+    def _prepare_fallback(self, state: Any) -> None:
+        if state is not None and state.failed and not self._redis_fallback_started:
+            self._redis_fallback_started = True
+            # Invalidate computations that read a shared generation before the
+            # switch. The fallback caches start empty.
+            for key in set(self._generations) | set(self._redis_seen):
+                self._generations[key] = max(self._generations.get(key, 0), self._redis_seen.get(key, 0)) + 1
+
     @property
     def schema_backend(self) -> CacheBackend:
         if self._schema_backend is None:
+            state = self._shared_redis()
+            if state is not None:
+                with self._lock:
+                    if self._schema_backend is None:
+                        from apps.core.redis_cache import SCHEMA_NAMESPACE, RedisCacheBackend, RedisFallbackBackend
+
+                        fallback = InMemoryTTLCache(
+                            max_entries=int(_env_number(SCHEMA_MAX_ENV, DEFAULT_SCHEMA_MAX_ENTRIES, minimum=1, maximum=100_000)),
+                            clock=self._clock,
+                        )
+                        self._schema_backend = RedisFallbackBackend(
+                            RedisCacheBackend(state.client, namespace=SCHEMA_NAMESPACE), fallback, state
+                        )
+                    return self._schema_backend
+            self._redis_unavailable = True
             self._schema_backend = InMemoryTTLCache(
                 max_entries=int(_env_number(SCHEMA_MAX_ENV, DEFAULT_SCHEMA_MAX_ENTRIES, minimum=1, maximum=100_000)),
                 clock=self._clock,
@@ -208,6 +264,21 @@ class QuerySchemaCache:
     @property
     def query_backend(self) -> CacheBackend:
         if self._query_backend is None:
+            state = self._shared_redis()
+            if state is not None:
+                with self._lock:
+                    if self._query_backend is None:
+                        from apps.core.redis_cache import QUERY_NAMESPACE, RedisCacheBackend, RedisFallbackBackend
+
+                        fallback = InMemoryTTLCache(
+                            max_entries=int(_env_number(QUERY_MAX_ENV, DEFAULT_QUERY_MAX_ENTRIES, minimum=1, maximum=1_000_000)),
+                            clock=self._clock,
+                        )
+                        self._query_backend = RedisFallbackBackend(
+                            RedisCacheBackend(state.client, namespace=QUERY_NAMESPACE), fallback, state
+                        )
+                    return self._query_backend
+            self._redis_unavailable = True
             self._query_backend = InMemoryTTLCache(
                 max_entries=int(_env_number(QUERY_MAX_ENV, DEFAULT_QUERY_MAX_ENTRIES, minimum=1, maximum=1_000_000)),
                 clock=self._clock,
@@ -225,17 +296,99 @@ class QuerySchemaCache:
     # -- generations --------------------------------------------------------
     def generation(self, tenant_id: object, workspace_id: object) -> int:
         with self._lock:
-            return self._generations.get((str(tenant_id or ""), str(workspace_id)), 0)
+            key = (str(tenant_id or ""), str(workspace_id))
+            state = self._shared_redis()
+            if state is not None:
+                if state.active:
+                    try:
+                        from apps.core.redis_cache import GENERATION_NAMESPACE
+
+                        raw = state.client.get(_generation_key(GENERATION_NAMESPACE, key))
+                        value = int(raw) if raw is not None else 0
+                        self._redis_seen[key] = value
+                        return value
+                    except Exception as exc:
+                        state.fail(exc, "generation")
+                self._prepare_fallback(state)
+            return self._generations.get(key, 0)
 
     def tenant_for_workspace(self, workspace_id: object) -> str | None:
         with self._lock:
-            return self._workspace_tenants.get(str(workspace_id))
+            local = self._workspace_tenants.get(str(workspace_id))
+            state = self._shared_redis()
+            if local is None and state is not None and state.active:
+                try:
+                    tenants = _shared_tenants(state.client, str(workspace_id))
+                    if tenants:
+                        return sorted(tenants)[0]
+                except Exception as exc:
+                    state.fail(exc, "tenant_lookup")
+            return local
+
+    def _remember_shared_tenant(self, tenant_id: object, workspace_id: object) -> bool:
+        state = self._redis_state
+        if state is None:
+            return True
+        if state.active:
+            try:
+                from apps.core.redis_cache import TENANT_NAMESPACE
+
+                tenant = str(tenant_id or "")
+                key = TENANT_NAMESPACE + _part(str(workspace_id)) + "|" + _part(tenant)
+                state.client.set(key, json.dumps(tenant, ensure_ascii=False))
+            except Exception as exc:
+                state.fail(exc, "tenant_mapping")
+                self._prepare_fallback(state)
+                return False
+            return True
+        # Skip this write if another backend operation just switched to fallback.
+        was_started = self._redis_fallback_started
+        self._prepare_fallback(state)
+        return was_started
+
+    def _invalidate_shared(self, state: Any, workspace: str, tenant_id: object) -> None:
+        tenants = {str(tenant_id)} if tenant_id else set()
+        known = self._workspace_tenants.pop(workspace, None)
+        if known is not None:
+            tenants.add(known)
+        tenants.update(tenant for tenant, ws in set(self._generations) | set(self._redis_seen) if ws == workspace)
+        if state.active:
+            try:
+                tenants.update(_shared_tenants(state.client, workspace))
+            except Exception as exc:
+                state.fail(exc, "tenant_lookup")
+        if not tenants:
+            tenants.add("")
+        self._prepare_fallback(state)
+        for tenant in tenants:
+            key = (tenant, workspace)
+            if state.active:
+                try:
+                    from apps.core.redis_cache import GENERATION_NAMESPACE
+
+                    value = int(state.client.incr(_generation_key(GENERATION_NAMESPACE, key)))
+                    self._redis_seen[key] = value
+                except Exception as exc:
+                    state.fail(exc, "invalidate")
+            self._prepare_fallback(state)
+            if state.failed:
+                self._generations[key] = max(self._generations.get(key, 0), self._redis_seen.get(key, 0)) + 1
+            else:
+                self._generations[key] = self._redis_seen[key]
+            self.schema_backend.delete_prefix(workspace_prefix("schema", tenant, workspace))
+            self.query_backend.delete_prefix(workspace_prefix("proposal", tenant, workspace))
+            self.query_backend.delete_prefix(workspace_prefix("answer", tenant, workspace))
+        self._prepare_fallback(state)
 
     def invalidate_workspace(self, workspace_id: object, tenant_id: object = None) -> None:
         """Forget one workspace's schema and answers and bump its generation."""
 
         workspace = str(workspace_id)
         with self._lock:
+            state = self._shared_redis()
+            if state is not None:
+                self._invalidate_shared(state, workspace, tenant_id)
+                return
             tenants = {str(tenant_id)} if tenant_id else set()
             known = self._workspace_tenants.pop(workspace, None)
             if known is not None:
@@ -254,6 +407,18 @@ class QuerySchemaCache:
         with self._lock:
             self._generations.clear()
             self._workspace_tenants.clear()
+            state = self._shared_redis()
+            if state is not None:
+                self._redis_seen.clear()
+                if state.active:
+                    try:
+                        from apps.core.redis_cache import GENERATION_NAMESPACE, TENANT_NAMESPACE, delete_matching
+
+                        delete_matching(state.client, GENERATION_NAMESPACE)
+                        delete_matching(state.client, TENANT_NAMESPACE)
+                    except Exception as exc:
+                        state.fail(exc, "clear")
+                self._prepare_fallback(state)
             self.schema_backend.clear()
             self.query_backend.clear()
 
@@ -286,6 +451,8 @@ class QuerySchemaCache:
             if generation is not None and generation != current:
                 return False
             self._workspace_tenants.setdefault(str(workspace_id), str(tenant_id or ""))
+            if self._redis_state is not None and not self._remember_shared_tenant(tenant_id, workspace_id):
+                return False
             self.schema_backend.set(
                 self._schema_key(tenant_id, workspace_id, current, variant), schema, self.schema_ttl()
             )
@@ -331,8 +498,30 @@ class QuerySchemaCache:
             if generation != self.generation(tenant_id, workspace_id):
                 return False
             self._workspace_tenants.setdefault(str(workspace_id), str(tenant_id or ""))
+            if self._redis_state is not None and not self._remember_shared_tenant(tenant_id, workspace_id):
+                return False
             self.query_backend.set(key, value, self.query_ttl())
             return True
+
+
+def _generation_key(namespace: str, key: tuple[str, str]) -> str:
+    return f"{namespace}{_part(key[0])}|{_part(key[1])}"
+
+
+def _shared_tenants(client: Any, workspace: str) -> set[str]:
+    from apps.core.redis_cache import TENANT_NAMESPACE, decode, escape_glob
+
+    start = TENANT_NAMESPACE + _part(workspace) + "|"
+    tenants: set[str] = set()
+    for raw in client.scan_iter(match=escape_glob(start) + "*", count=500):
+        key = decode(raw)
+        if not isinstance(key, str) or not key.startswith(start):
+            continue
+        tenant = json.loads(key[len(start):])
+        if not isinstance(tenant, str):
+            raise ValueError("Invalid tenant mapping.")
+        tenants.add(tenant)
+    return tenants
 
 
 query_schema_cache = QuerySchemaCache()
