@@ -90,6 +90,33 @@ class WorkspaceSourceBlob(Base):
     report_metadata: Mapped[bytes | None] = mapped_column(LargeBinary, nullable=True)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    encryption_version: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+
+class TenantEncryptionKey(Base):
+    """Per-organization 256-bit data encryption key, wrapped by the active KeyProvider."""
+
+    __tablename__ = "tenant_encryption_keys"
+
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), primary_key=True)
+    wrapped_key: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    key_provider: Mapped[str] = mapped_column(String(40), nullable=False, default="env", server_default="env")
+    key_id: Mapped[str] = mapped_column(String(120), nullable=False, default="env:default", server_default="env:default")
+    key_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    rotated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class WorkspaceCredential(Base):
+    """Envelope-encrypted external database credentials for a server workspace."""
+
+    __tablename__ = "workspace_credentials"
+
+    workspace_id: Mapped[str] = mapped_column(ForeignKey("workspace_records.id", ondelete="CASCADE"), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True, nullable=False)
+    encrypted_payload: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    encryption_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
 

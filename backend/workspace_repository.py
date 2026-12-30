@@ -8,19 +8,31 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+import logging
+
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from apps.core.local_state import load_local_state
+from backend.encryption import (
+    ENVELOPE_VERSION,
+    EncryptionError,
+    decrypt_for_tenant,
+    encrypt_for_tenant,
+    get_key_provider,
+)
 from backend.source_blobs import restore_source
 from backend.models import (
     Tenant,
     TenantMembership,
     User,
+    WorkspaceCredential,
     WorkspaceGuardrail,
     WorkspaceHistoryRecord,
     WorkspaceRecord,
 )
+
+logger = logging.getLogger(__name__)
 
 
 SAFE_METADATA_KEYS = {"dialect", "tables", "row_count", "columns", "description", "semantic_config"}
@@ -98,17 +110,108 @@ class WorkspaceRepository:
         return self.resolve(record) if record else None
 
     def resolve(self, record: WorkspaceRecord) -> dict[str, Any]:
-        """Like ``_as_dict``, but first restores a wiped upload from its durable copy.
+        """Like _as_dict, but first restores a wiped upload or encrypted server credentials.
 
-        The caller commits if it wants a moved ``source_ref`` saved; the file
-        itself is already back on disk either way.
+        The caller commits if it wants a moved source_ref or lazily encrypted
+        payload saved.
         """
 
         if record.source_type != "server" and not _source_is_on_disk(record.source_ref):
             restore_source(self.db, record)
-        return self._as_dict(record)
+        workspace = self._as_dict(record)
+        if record.source_type == "server":
+            self._attach_saved_credentials(record, workspace)
+        return workspace
 
-    def save_workspace(self, workspace: dict[str, Any], tenant_id: str) -> dict[str, Any]:
+    def _attach_saved_credentials(self, record: WorkspaceRecord, workspace: dict[str, Any]) -> None:
+        cred = self.db.scalar(
+            select(WorkspaceCredential).where(
+                WorkspaceCredential.workspace_id == record.id,
+                WorkspaceCredential.tenant_id == record.tenant_id,
+            )
+        )
+        if cred is None:
+            return
+        try:
+            plaintext, was_encrypted = decrypt_for_tenant(
+                self.db,
+                cred.encrypted_payload,
+                tenant_id=record.tenant_id,
+                workspace_id=record.id,
+                purpose="db_credentials",
+            )
+            parsed = json.loads(plaintext.decode("utf-8"))
+        except (EncryptionError, UnicodeDecodeError, json.JSONDecodeError):
+            logger.warning("workspace_credentials_decrypt_failed workspace=%s", record.id)
+            return
+        database_uri = parsed.get("database_uri")
+        if not isinstance(database_uri, str) or not database_uri:
+            return
+        workspace["database_uri"] = database_uri
+        if isinstance(parsed.get("connect_args"), dict):
+            workspace["connect_args"] = parsed["connect_args"]
+        workspace["availability"] = "available"
+        # Lazy migration: encrypt legacy plaintext credentials on read once a master key is set.
+        if not was_encrypted:
+            provider = get_key_provider()
+            if provider is not None:
+                cred.encrypted_payload, _ = encrypt_for_tenant(
+                    self.db,
+                    plaintext,
+                    tenant_id=record.tenant_id,
+                    workspace_id=record.id,
+                    purpose="db_credentials",
+                    provider=provider,
+                )
+                cred.encryption_version = ENVELOPE_VERSION
+                self.db.flush()
+
+    def save_credentials(
+        self,
+        workspace_id: str,
+        tenant_id: str,
+        *,
+        database_uri: str,
+        connect_args: dict[str, Any] | None = None,
+    ) -> bool:
+        """Encrypt and save external DB credentials when a master key is configured."""
+
+        provider = get_key_provider()
+        if provider is None:
+            return False
+        payload = json.dumps(
+            {"database_uri": database_uri, "connect_args": connect_args},
+            sort_keys=True,
+        ).encode("utf-8")
+        ciphertext, _ = encrypt_for_tenant(
+            self.db,
+            payload,
+            tenant_id=tenant_id,
+            workspace_id=workspace_id,
+            purpose="db_credentials",
+            provider=provider,
+        )
+        cred = self.db.get(WorkspaceCredential, workspace_id)
+        if cred is not None and cred.tenant_id != tenant_id:
+            raise ValueError("Workspace credentials belong to another tenant")
+        if cred is None:
+            cred = WorkspaceCredential(workspace_id=workspace_id, tenant_id=tenant_id)
+            self.db.add(cred)
+        cred.encrypted_payload = ciphertext
+        cred.encryption_version = ENVELOPE_VERSION
+        self.db.flush()
+        return True
+
+    def delete_credentials(self, workspace_id: str) -> None:
+        self.db.execute(delete(WorkspaceCredential).where(WorkspaceCredential.workspace_id == workspace_id))
+
+    def save_workspace(
+        self,
+        workspace: dict[str, Any],
+        tenant_id: str,
+        *,
+        persist_credentials: bool = True,
+    ) -> dict[str, Any]:
         record = self.db.get(WorkspaceRecord, str(workspace["id"]))
         if record is not None and record.tenant_id != tenant_id:
             raise ValueError("Workspace ID already belongs to another tenant")
@@ -130,6 +233,13 @@ class WorkspaceRepository:
         record.availability = availability
         record.metadata_json = json.dumps(metadata, default=str)
         self.db.flush()
+        if source_type == "server" and persist_credentials and workspace.get("database_uri"):
+            self.save_credentials(
+                record.id,
+                tenant_id,
+                database_uri=str(workspace["database_uri"]),
+                connect_args=workspace.get("connect_args") if isinstance(workspace.get("connect_args"), dict) else None,
+            )
         return self._as_dict(record)
 
     def save_guardrails(self, workspace_id: str, settings: dict[str, Any]) -> None:
@@ -239,7 +349,7 @@ def import_legacy_local_state(db: Session, state: dict[str, Any] | None = None) 
         if not workspace_id or not tenant_id or db.get(Tenant, tenant_id) is None:
             continue
         if db.get(WorkspaceRecord, workspace_id) is None:
-            repository.save_workspace(workspace, tenant_id)
+            repository.save_workspace(workspace, tenant_id, persist_credentials=False)
             repository.save_guardrails(workspace_id, state.get("workspace_guardrails", {}).get(workspace_id, {}))
             repository.save_history(workspace_id, state.get("query_history", {}).get(workspace_id, []))
             workspaces_imported += 1
