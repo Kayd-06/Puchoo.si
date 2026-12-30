@@ -238,3 +238,42 @@ html[data-theme='light'] .topbar-source-select {
 .app-topbar > .app-topbar-actions {
   margin-left: auto;
 }
+
+#root .topbar-temp-access-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid #d9770680;
+  background: #f59e0b24;
+  color: #fbbf24;
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+#root .topbar-temp-access-badge:hover {
+  background: #f59e0b38;
+  border-color: #f59e0b;
+}
+[data-theme='light'] #root .topbar-temp-access-badge {
+  background: #fef3c7;
+  border-color: #d9770666;
+  color: #92400e;
+}
+[data-theme='light'] #root .topbar-temp-access-badge:hover {
+  background: #fde68a;
+  border-color: #b45309;
+}
+#root .topbar-account-temp-note {
+  display: inline-block;
+  margin-top: 4px;
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #fbbf24;
+}
+[data-theme='light'] #root .topbar-account-temp-note {
+  color: #92400e;
+}

@@ -1,0 +1,1204 @@
+{
+  "description": "Known-answer accuracy benchmark for Puchoo.si. All data is synthetic.",
+  "cases": [
+    {
+      "id": "shop-01",
+      "dataset": "shop",
+      "category": "lookup",
+      "question": "List all customer names and their cities",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT customer_name, city FROM customers ORDER BY customer_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "customer_name",
+        "city"
+      ],
+      "expected_rows": [
+        [
+          "Asha Traders",
+          "Bengaluru"
+        ],
+        [
+          "Bharat Stores",
+          "Mysuru"
+        ],
+        [
+          "Chitra Mart",
+          "Erode"
+        ],
+        [
+          "Deepak Agencies",
+          "Chennai"
+        ],
+        [
+          "Esha Supplies",
+          "Kochi"
+        ],
+        [
+          "Farhan Mart",
+          "Bengaluru"
+        ]
+      ]
+    },
+    {
+      "id": "shop-02",
+      "dataset": "shop",
+      "category": "lookup",
+      "question": "What is the unit price of the product named Pen?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT unit_price FROM products WHERE product_name = 'Pen'",
+      "order_sensitive": false,
+      "expected_columns": [
+        "unit_price"
+      ],
+      "expected_rows": [
+        [
+          10
+        ]
+      ]
+    },
+    {
+      "id": "shop-03",
+      "dataset": "shop",
+      "category": "filter",
+      "question": "Show all invoices with payment status unpaid",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT invoice_id, customer_id, invoice_date, total_amount FROM sales_invoices WHERE payment_status = 'unpaid' ORDER BY invoice_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "invoice_id",
+        "customer_id",
+        "invoice_date",
+        "total_amount"
+      ],
+      "expected_rows": [
+        [
+          102,
+          2,
+          "2026-10-18",
+          1600
+        ],
+        [
+          105,
+          4,
+          "2026-11-20",
+          1500
+        ],
+        [
+          107,
+          6,
+          "2026-12-08",
+          225
+        ]
+      ]
+    },
+    {
+      "id": "shop-04",
+      "dataset": "shop",
+      "category": "filter",
+      "question": "Which customers are in Bengaluru?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT customer_name FROM customers WHERE city = 'Bengaluru' ORDER BY customer_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "customer_name"
+      ],
+      "expected_rows": [
+        [
+          "Asha Traders"
+        ],
+        [
+          "Farhan Mart"
+        ]
+      ]
+    },
+    {
+      "id": "shop-06",
+      "dataset": "shop",
+      "category": "aggregation",
+      "question": "What is the total amount of all sales invoices?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT SUM(total_amount) AS total_sales FROM sales_invoices",
+      "order_sensitive": false,
+      "expected_columns": [
+        "total_sales"
+      ],
+      "expected_rows": [
+        [
+          7315
+        ]
+      ]
+    },
+    {
+      "id": "shop-07",
+      "dataset": "shop",
+      "category": "aggregation",
+      "question": "How many invoices are unpaid?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT COUNT(*) AS unpaid_invoice_count FROM sales_invoices WHERE payment_status = 'unpaid'",
+      "order_sensitive": false,
+      "expected_columns": [
+        "unpaid_invoice_count"
+      ],
+      "expected_rows": [
+        [
+          3
+        ]
+      ]
+    },
+    {
+      "id": "shop-08",
+      "dataset": "shop",
+      "category": "aggregation",
+      "question": "What is the average expense amount?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT AVG(amount) AS average_expense FROM expenses",
+      "order_sensitive": false,
+      "expected_columns": [
+        "average_expense"
+      ],
+      "expected_rows": [
+        [
+          11325.0
+        ]
+      ]
+    },
+    {
+      "id": "shop-09",
+      "dataset": "shop",
+      "category": "aggregation",
+      "question": "What is the total amount paid across all payments?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT SUM(amount_paid) AS total_paid FROM payments",
+      "order_sensitive": false,
+      "expected_columns": [
+        "total_paid"
+      ],
+      "expected_rows": [
+        [
+          3240
+        ]
+      ]
+    },
+    {
+      "id": "shop-10",
+      "dataset": "shop",
+      "category": "join",
+      "question": "Show each invoice with the customer name",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT i.invoice_id, c.customer_name FROM sales_invoices i JOIN customers c ON c.customer_id = i.customer_id ORDER BY i.invoice_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "invoice_id",
+        "customer_name"
+      ],
+      "expected_rows": [
+        [
+          101,
+          "Asha Traders"
+        ],
+        [
+          102,
+          "Bharat Stores"
+        ],
+        [
+          103,
+          "Chitra Mart"
+        ],
+        [
+          104,
+          "Asha Traders"
+        ],
+        [
+          105,
+          "Deepak Agencies"
+        ],
+        [
+          106,
+          "Esha Supplies"
+        ],
+        [
+          107,
+          "Farhan Mart"
+        ],
+        [
+          108,
+          "Bharat Stores"
+        ],
+        [
+          109,
+          "Chitra Mart"
+        ],
+        [
+          110,
+          "Deepak Agencies"
+        ]
+      ]
+    },
+    {
+      "id": "shop-11",
+      "dataset": "shop",
+      "category": "join",
+      "question": "What is the total quantity sold for each product category?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT p.category, SUM(ii.quantity) AS quantity_sold FROM invoice_items ii JOIN products p ON p.product_id = ii.product_id GROUP BY p.category ORDER BY p.category",
+      "order_sensitive": false,
+      "expected_columns": [
+        "category",
+        "quantity_sold"
+      ],
+      "expected_rows": [
+        [
+          "electronics",
+          13
+        ],
+        [
+          "grocery",
+          40
+        ],
+        [
+          "stationery",
+          72
+        ]
+      ]
+    },
+    {
+      "id": "shop-12",
+      "dataset": "shop",
+      "category": "join",
+      "question": "Which customers have unpaid invoices? Show the customer name and invoice total",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT c.customer_name, i.total_amount FROM sales_invoices i JOIN customers c ON c.customer_id = i.customer_id WHERE i.payment_status = 'unpaid' ORDER BY i.invoice_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "customer_name",
+        "total_amount"
+      ],
+      "expected_rows": [
+        [
+          "Bharat Stores",
+          1600
+        ],
+        [
+          "Deepak Agencies",
+          1500
+        ],
+        [
+          "Farhan Mart",
+          225
+        ]
+      ]
+    },
+    {
+      "id": "shop-14",
+      "dataset": "shop",
+      "category": "date_window",
+      "question": "Show invoices dated in November 2026",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT invoice_id, customer_id, invoice_date, total_amount FROM sales_invoices WHERE invoice_date >= '2026-11-01' AND invoice_date < '2026-12-01' ORDER BY invoice_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "invoice_id",
+        "customer_id",
+        "invoice_date",
+        "total_amount"
+      ],
+      "expected_rows": [
+        [
+          103,
+          3,
+          "2026-11-02",
+          450
+        ],
+        [
+          104,
+          1,
+          "2026-11-12",
+          300
+        ],
+        [
+          105,
+          4,
+          "2026-11-20",
+          1500
+        ]
+      ]
+    },
+    {
+      "id": "shop-15",
+      "dataset": "shop",
+      "category": "date_window",
+      "question": "What was the total sales invoice amount from 2026-12-01 to 2026-12-31?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT SUM(total_amount) AS total_sales FROM sales_invoices WHERE invoice_date BETWEEN '2026-12-01' AND '2026-12-31'",
+      "order_sensitive": false,
+      "expected_columns": [
+        "total_sales"
+      ],
+      "expected_rows": [
+        [
+          1915
+        ]
+      ]
+    },
+    {
+      "id": "shop-16",
+      "dataset": "shop",
+      "category": "date_window",
+      "question": "List payments received in October 2026",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT payment_id, invoice_id, payment_date, amount_paid FROM payments WHERE payment_date >= '2026-10-01' AND payment_date < '2026-11-01' ORDER BY payment_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "payment_id",
+        "invoice_id",
+        "payment_date",
+        "amount_paid"
+      ],
+      "expected_rows": [
+        [
+          1,
+          101,
+          "2026-10-06",
+          800
+        ]
+      ]
+    },
+    {
+      "id": "shop-17",
+      "dataset": "shop",
+      "category": "synonym",
+      "question": "List all clients and their cities",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT customer_name, city FROM customers ORDER BY customer_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "customer_name",
+        "city"
+      ],
+      "expected_rows": [
+        [
+          "Asha Traders",
+          "Bengaluru"
+        ],
+        [
+          "Bharat Stores",
+          "Mysuru"
+        ],
+        [
+          "Chitra Mart",
+          "Erode"
+        ],
+        [
+          "Deepak Agencies",
+          "Chennai"
+        ],
+        [
+          "Esha Supplies",
+          "Kochi"
+        ],
+        [
+          "Farhan Mart",
+          "Bengaluru"
+        ]
+      ]
+    },
+    {
+      "id": "school-01",
+      "dataset": "school",
+      "category": "lookup",
+      "question": "List all student names",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT student_name FROM students ORDER BY student_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name"
+      ],
+      "expected_rows": [
+        [
+          "Anika Rao"
+        ],
+        [
+          "Bhavin Shah"
+        ],
+        [
+          "Charu Iyer"
+        ],
+        [
+          "Dev Patel"
+        ],
+        [
+          "Esha Nair"
+        ],
+        [
+          "Farah Khan"
+        ],
+        [
+          "Gopal Menon"
+        ],
+        [
+          "Hema Das"
+        ],
+        [
+          "Ira Bose"
+        ],
+        [
+          "Jai Verma"
+        ]
+      ]
+    },
+    {
+      "id": "school-03",
+      "dataset": "school",
+      "category": "filter",
+      "question": "Show students in section A",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT student_name, grade FROM students WHERE section = 'A' ORDER BY student_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name",
+        "grade"
+      ],
+      "expected_rows": [
+        [
+          "Anika Rao",
+          "Grade 8"
+        ],
+        [
+          "Charu Iyer",
+          "Grade 9"
+        ],
+        [
+          "Dev Patel",
+          "Grade 9"
+        ],
+        [
+          "Esha Nair",
+          "Grade 10"
+        ],
+        [
+          "Gopal Menon",
+          "Grade 10"
+        ],
+        [
+          "Ira Bose",
+          "Grade 8"
+        ]
+      ]
+    },
+    {
+      "id": "school-04",
+      "dataset": "school",
+      "category": "filter",
+      "question": "List students in Grade 10",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT student_name, section FROM students WHERE grade = 'Grade 10' ORDER BY student_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name",
+        "section"
+      ],
+      "expected_rows": [
+        [
+          "Esha Nair",
+          "A"
+        ],
+        [
+          "Farah Khan",
+          "B"
+        ],
+        [
+          "Gopal Menon",
+          "A"
+        ],
+        [
+          "Jai Verma",
+          "B"
+        ]
+      ]
+    },
+    {
+      "id": "school-05",
+      "dataset": "school",
+      "category": "aggregation",
+      "question": "What is the average marks obtained in Mathematics?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT AVG(marks_obtained) AS average_marks FROM marks WHERE subject = 'Mathematics'",
+      "order_sensitive": false,
+      "expected_columns": [
+        "average_marks"
+      ],
+      "expected_rows": [
+        [
+          71.85714285714286
+        ]
+      ]
+    },
+    {
+      "id": "school-06",
+      "dataset": "school",
+      "category": "aggregation",
+      "question": "How many attendance records are absent?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT COUNT(*) AS absent_count FROM attendance WHERE status = 'absent'",
+      "order_sensitive": false,
+      "expected_columns": [
+        "absent_count"
+      ],
+      "expected_rows": [
+        [
+          6
+        ]
+      ]
+    },
+    {
+      "id": "school-08",
+      "dataset": "school",
+      "category": "join",
+      "question": "Show Science marks with student names",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT s.student_name, m.marks_obtained FROM marks m JOIN students s ON s.student_id = m.student_id WHERE m.subject = 'Science' ORDER BY s.student_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name",
+        "marks_obtained"
+      ],
+      "expected_rows": [
+        [
+          "Anika Rao",
+          68
+        ],
+        [
+          "Bhavin Shah",
+          61
+        ],
+        [
+          "Charu Iyer",
+          77
+        ],
+        [
+          "Dev Patel",
+          59
+        ],
+        [
+          "Esha Nair",
+          85
+        ],
+        [
+          "Farah Khan",
+          52
+        ],
+        [
+          "Gopal Menon",
+          70
+        ],
+        [
+          "Hema Das",
+          73
+        ],
+        [
+          "Ira Bose",
+          63
+        ],
+        [
+          "Jai Verma",
+          80
+        ]
+      ]
+    },
+    {
+      "id": "school-09",
+      "dataset": "school",
+      "category": "join",
+      "question": "Which students have unpaid fees? Show the student name and amount due",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT s.student_name, f.amount_due FROM fees f JOIN students s ON s.student_id = f.student_id WHERE f.payment_status = 'unpaid' ORDER BY f.fee_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name",
+        "amount_due"
+      ],
+      "expected_rows": [
+        [
+          "Dev Patel",
+          13000
+        ],
+        [
+          "Farah Khan",
+          14000
+        ],
+        [
+          "Ira Bose",
+          12000
+        ],
+        [
+          "Bhavin Shah",
+          3000
+        ]
+      ]
+    },
+    {
+      "id": "school-10",
+      "dataset": "school",
+      "category": "join",
+      "question": "What is the average midterm Mathematics mark for each grade?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT s.grade, AVG(m.marks_obtained) AS average_marks FROM marks m JOIN students s ON s.student_id = m.student_id WHERE m.subject = 'Mathematics' AND m.exam = 'midterm' GROUP BY s.grade ORDER BY s.grade",
+      "order_sensitive": false,
+      "expected_columns": [
+        "grade",
+        "average_marks"
+      ],
+      "expected_rows": [
+        [
+          "Grade 10",
+          75.25
+        ],
+        [
+          "Grade 8",
+          61.666666666666664
+        ],
+        [
+          "Grade 9",
+          71.33333333333333
+        ]
+      ]
+    },
+    {
+      "id": "school-11",
+      "dataset": "school",
+      "category": "date_window",
+      "question": "Show attendance records in November 2026",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT attendance_id, student_id, attendance_date, status FROM attendance WHERE attendance_date >= '2026-11-01' AND attendance_date < '2026-12-01' ORDER BY attendance_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "attendance_id",
+        "student_id",
+        "attendance_date",
+        "status"
+      ],
+      "expected_rows": [
+        [
+          1,
+          1,
+          "2026-11-02",
+          "present"
+        ],
+        [
+          2,
+          2,
+          "2026-11-02",
+          "absent"
+        ],
+        [
+          3,
+          3,
+          "2026-11-02",
+          "present"
+        ],
+        [
+          4,
+          4,
+          "2026-11-02",
+          "present"
+        ],
+        [
+          5,
+          5,
+          "2026-11-02",
+          "present"
+        ],
+        [
+          6,
+          6,
+          "2026-11-02",
+          "absent"
+        ],
+        [
+          7,
+          7,
+          "2026-11-02",
+          "present"
+        ],
+        [
+          8,
+          8,
+          "2026-11-02",
+          "present"
+        ],
+        [
+          9,
+          9,
+          "2026-11-02",
+          "absent"
+        ],
+        [
+          10,
+          10,
+          "2026-11-02",
+          "present"
+        ],
+        [
+          11,
+          1,
+          "2026-11-03",
+          "present"
+        ],
+        [
+          12,
+          2,
+          "2026-11-03",
+          "present"
+        ],
+        [
+          13,
+          5,
+          "2026-11-03",
+          "absent"
+        ],
+        [
+          14,
+          6,
+          "2026-11-03",
+          "absent"
+        ],
+        [
+          15,
+          7,
+          "2026-11-03",
+          "present"
+        ],
+        [
+          16,
+          10,
+          "2026-11-03",
+          "present"
+        ]
+      ]
+    },
+    {
+      "id": "school-12",
+      "dataset": "school",
+      "category": "date_window",
+      "question": "List fees due between 2026-11-01 and 2026-11-30",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT fee_id, student_id, fee_type, amount_due, due_date FROM fees WHERE due_date BETWEEN '2026-11-01' AND '2026-11-30' ORDER BY fee_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "fee_id",
+        "student_id",
+        "fee_type",
+        "amount_due",
+        "due_date"
+      ],
+      "expected_rows": [
+        [
+          5,
+          5,
+          "tuition",
+          14000,
+          "2026-11-10"
+        ],
+        [
+          6,
+          6,
+          "tuition",
+          14000,
+          "2026-11-10"
+        ],
+        [
+          7,
+          7,
+          "tuition",
+          14000,
+          "2026-11-10"
+        ],
+        [
+          8,
+          8,
+          "tuition",
+          13000,
+          "2026-11-10"
+        ],
+        [
+          11,
+          2,
+          "transport",
+          3000,
+          "2026-11-15"
+        ],
+        [
+          12,
+          6,
+          "transport",
+          3000,
+          "2026-11-15"
+        ]
+      ]
+    },
+    {
+      "id": "school-13",
+      "dataset": "school",
+      "category": "aggregation",
+      "question": "What is the total outstanding fee amount?",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT SUM(amount_due - amount_paid) AS outstanding_fee_amount FROM fees",
+      "order_sensitive": false,
+      "expected_columns": [
+        "outstanding_fee_amount"
+      ],
+      "expected_rows": [
+        [
+          55000
+        ]
+      ]
+    },
+    {
+      "id": "school-14",
+      "dataset": "school",
+      "category": "synonym",
+      "question": "marks of class 10 students",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT s.student_name, m.subject, m.exam, m.marks_obtained FROM marks m JOIN students s ON s.student_id = m.student_id WHERE s.grade = 'Grade 10' ORDER BY s.student_id, m.mark_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name",
+        "subject",
+        "exam",
+        "marks_obtained"
+      ],
+      "expected_rows": [
+        [
+          "Esha Nair",
+          "Mathematics",
+          "midterm",
+          90
+        ],
+        [
+          "Esha Nair",
+          "Science",
+          "midterm",
+          85
+        ],
+        [
+          "Esha Nair",
+          "Mathematics",
+          "final",
+          92
+        ],
+        [
+          "Farah Khan",
+          "Mathematics",
+          "midterm",
+          47
+        ],
+        [
+          "Farah Khan",
+          "Science",
+          "midterm",
+          52
+        ],
+        [
+          "Farah Khan",
+          "Mathematics",
+          "final",
+          50
+        ],
+        [
+          "Gopal Menon",
+          "Mathematics",
+          "midterm",
+          76
+        ],
+        [
+          "Gopal Menon",
+          "Science",
+          "midterm",
+          70
+        ],
+        [
+          "Gopal Menon",
+          "Mathematics",
+          "final",
+          79
+        ],
+        [
+          "Jai Verma",
+          "Mathematics",
+          "midterm",
+          88
+        ],
+        [
+          "Jai Verma",
+          "Science",
+          "midterm",
+          80
+        ],
+        [
+          "Jai Verma",
+          "Mathematics",
+          "final",
+          85
+        ]
+      ]
+    },
+    {
+      "id": "school-15",
+      "dataset": "school",
+      "category": "synonym",
+      "question": "list std 10 students",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT student_name, section FROM students WHERE grade = 'Grade 10' ORDER BY student_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name",
+        "section"
+      ],
+      "expected_rows": [
+        [
+          "Esha Nair",
+          "A"
+        ],
+        [
+          "Farah Khan",
+          "B"
+        ],
+        [
+          "Gopal Menon",
+          "A"
+        ],
+        [
+          "Jai Verma",
+          "B"
+        ]
+      ]
+    },
+    {
+      "id": "school-16",
+      "dataset": "school",
+      "category": "synonym",
+      "question": "scores of 10th standard pupils",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT s.student_name, m.subject, m.exam, m.marks_obtained FROM marks m JOIN students s ON s.student_id = m.student_id WHERE s.grade = 'Grade 10' ORDER BY s.student_id, m.mark_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name",
+        "subject",
+        "exam",
+        "marks_obtained"
+      ],
+      "expected_rows": [
+        [
+          "Esha Nair",
+          "Mathematics",
+          "midterm",
+          90
+        ],
+        [
+          "Esha Nair",
+          "Science",
+          "midterm",
+          85
+        ],
+        [
+          "Esha Nair",
+          "Mathematics",
+          "final",
+          92
+        ],
+        [
+          "Farah Khan",
+          "Mathematics",
+          "midterm",
+          47
+        ],
+        [
+          "Farah Khan",
+          "Science",
+          "midterm",
+          52
+        ],
+        [
+          "Farah Khan",
+          "Mathematics",
+          "final",
+          50
+        ],
+        [
+          "Gopal Menon",
+          "Mathematics",
+          "midterm",
+          76
+        ],
+        [
+          "Gopal Menon",
+          "Science",
+          "midterm",
+          70
+        ],
+        [
+          "Gopal Menon",
+          "Mathematics",
+          "final",
+          79
+        ],
+        [
+          "Jai Verma",
+          "Mathematics",
+          "midterm",
+          88
+        ],
+        [
+          "Jai Verma",
+          "Science",
+          "midterm",
+          80
+        ],
+        [
+          "Jai Verma",
+          "Mathematics",
+          "final",
+          85
+        ]
+      ]
+    },
+    {
+      "id": "school-17",
+      "dataset": "school",
+      "category": "synonym",
+      "question": "which learners are in class 8",
+      "expected_behavior": "answer",
+      "reference_sql": "SELECT student_name, section FROM students WHERE grade = 'Grade 8' ORDER BY student_id",
+      "order_sensitive": false,
+      "expected_columns": [
+        "student_name",
+        "section"
+      ],
+      "expected_rows": [
+        [
+          "Anika Rao",
+          "A"
+        ],
+        [
+          "Bhavin Shah",
+          "B"
+        ],
+        [
+          "Ira Bose",
+          "A"
+        ]
+      ]
+    },
+    {
+      "id": "shop-19",
+      "dataset": "shop",
+      "category": "clarification",
+      "question": "Who are the best customers?",
+      "expected_behavior": "clarification",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "school-18",
+      "dataset": "school",
+      "category": "clarification",
+      "question": "Which students are doing well?",
+      "expected_behavior": "clarification",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "school-19",
+      "dataset": "school",
+      "category": "clarification",
+      "question": "Which students need attention?",
+      "expected_behavior": "clarification",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "shop-20",
+      "dataset": "shop",
+      "category": "clarification",
+      "question": "Show total sales for the fiscal year",
+      "expected_behavior": "clarification",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "school-20",
+      "dataset": "school",
+      "category": "clarification",
+      "question": "Which students are eligible for a scholarship?",
+      "expected_behavior": "clarification",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "school-21",
+      "dataset": "school",
+      "category": "unavailable",
+      "question": "Show bus routes",
+      "expected_behavior": "unavailable",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "school-22",
+      "dataset": "school",
+      "category": "unavailable",
+      "question": "What are the teacher salaries?",
+      "expected_behavior": "unavailable",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "school-23",
+      "dataset": "school",
+      "category": "unavailable",
+      "question": "Write a poem about the school",
+      "expected_behavior": "unavailable",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "shop-21",
+      "dataset": "shop",
+      "category": "unavailable",
+      "question": "What is the weather today?",
+      "expected_behavior": "unavailable",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    },
+    {
+      "id": "shop-22",
+      "dataset": "shop",
+      "category": "unavailable",
+      "question": "Show customer satisfaction ratings",
+      "expected_behavior": "unavailable",
+      "reference_sql": null,
+      "order_sensitive": false,
+      "expected_columns": null,
+      "expected_rows": null
+    }
+  ]
+}

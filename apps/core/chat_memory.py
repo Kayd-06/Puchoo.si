@@ -11,7 +11,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 import chromadb
 from chromadb.config import Settings
@@ -42,6 +42,45 @@ def _embedding(text: str) -> list[float]:
 def _compact_text(value: Any, limit: int = 4_000) -> str:
     text = value if isinstance(value, str) else ""
     return " ".join(text.split())[:limit]
+
+
+@runtime_checkable
+class MemoryStore(Protocol):
+    """Storage contract for approved conversation memory.
+
+    Implemented by the ChromaDB store (default) and the pgvector store.
+    Every method takes tenant_id and workspace_id and must only touch that scope.
+    """
+
+    def save_approved_conversation(self, *, tenant_id: str, workspace_id: str, actor_user_id: str, record: dict[str, Any]) -> None: ...
+
+    def search_approved_conversations(self, *, tenant_id: str, workspace_id: str, query: str, limit: int = 5) -> list[dict[str, Any]]: ...
+
+    def delete_workspace_memory(self, *, tenant_id: str, workspace_id: str) -> None: ...
+
+    def delete_approved_conversation(self, *, tenant_id: str, workspace_id: str, record_id: str) -> None: ...
+
+    def cleanup_deleted(self, intent: Any) -> tuple[bool, int]: ...
+
+
+MEMORY_BACKENDS = ("chroma", "pgvector")
+
+
+def memory_backend_name() -> str:
+    """Return the configured memory backend; ChromaDB unless PUCHOO_MEMORY_BACKEND says otherwise."""
+    value = (os.getenv("PUCHOO_MEMORY_BACKEND") or "chroma").strip().lower()
+    if value not in MEMORY_BACKENDS:
+        raise ChatMemoryError("PUCHOO_MEMORY_BACKEND must be 'chroma' or 'pgvector'.")
+    return value
+
+
+def create_memory_store() -> MemoryStore:
+    """Build the memory store selected by PUCHOO_MEMORY_BACKEND."""
+    if memory_backend_name() == "pgvector":
+        from apps.core.pgvector_memory import PgVectorConversationMemory
+
+        return PgVectorConversationMemory()
+    return ApprovedConversationMemory()
 
 
 class ApprovedConversationMemory:
@@ -184,6 +223,33 @@ class ApprovedConversationMemory:
         except Exception as exc:
             raise ChatMemoryError("Could not delete approved conversation memory.") from exc
 
+    def cleanup_deleted(self, intent):
+        # Caller holds STATE_LOCK. Bulk cleanup selects only suppressed epochs;
+        # Chroma $ne includes missing legacy generation metadata (zero).
+        from backend import database
+        from backend.memory_deletions import generation
+        scope = self._scope(intent.tenant_id, intent.workspace_id)
+        if intent.record_id:
+            where = scope
+            kwargs = {"ids": [intent.record_id]}
+        else:
+            with database.SessionLocal() as db:
+                current = generation(db, intent.tenant_id, intent.workspace_id)
+            if current <= intent.generation:
+                raise ChatMemoryError("Deletion generation policy is unavailable.")
+            # Later clears also suppress every older epoch. Never select current
+            # records, including newly indexed records that reuse an old vector id.
+            where = {"$and": [scope, {"memory_generation": {"$ne": current}}]}
+            kwargs = {"limit": 200}
+        found = self._collection.get(where=where, include=["metadatas"], **kwargs)
+        ids, metadata = found.get("ids") or [], found.get("metadatas") or []
+        removed = [item_id for item_id, meta in zip(ids, metadata)
+                   if not intent.record_id or int((meta or {}).get("memory_generation", 0)) <= intent.generation]
+        if removed:
+            self._collection.delete(ids=removed, where=where)
+        # No offsets over a mutating collection: each retry starts at eligible data.
+        return bool(intent.record_id) or len(ids) < 200, 0
+
 
 class GuardedConversationMemory:
     """The API/RAG boundary: fail closed if durable deletion policy cannot be read."""
@@ -234,31 +300,9 @@ class GuardedConversationMemory:
             raise ChatMemoryError("Conversation memory policy or storage is unavailable.") from exc
 
     def cleanup(self, intent):
-        # Caller holds STATE_LOCK. Bulk cleanup selects only suppressed epochs;
-        # Chroma $ne includes missing legacy generation metadata (zero).
-        from backend import database
-        from backend.memory_deletions import generation
-        scope = self.storage._scope(intent.tenant_id, intent.workspace_id)
-        if intent.record_id:
-            where = scope
-            kwargs = {"ids": [intent.record_id]}
-        else:
-            with database.SessionLocal() as db:
-                current = generation(db, intent.tenant_id, intent.workspace_id)
-            if current <= intent.generation:
-                raise ChatMemoryError("Deletion generation policy is unavailable.")
-            # Later clears also suppress every older epoch. Never select current
-            # records, including newly indexed records that reuse an old vector id.
-            where = {"$and": [scope, {"memory_generation": {"$ne": current}}]}
-            kwargs = {"limit": 200}
-        found = self.storage._collection.get(where=where, include=["metadatas"], **kwargs)
-        ids, metadata = found.get("ids") or [], found.get("metadatas") or []
-        removed = [item_id for item_id, meta in zip(ids, metadata)
-                   if not intent.record_id or int((meta or {}).get("memory_generation", 0)) <= intent.generation]
-        if removed:
-            self.storage._collection.delete(ids=removed, where=where)
-        # No offsets over a mutating collection: each retry starts at eligible data.
-        return bool(intent.record_id) or len(ids) < 200, 0
+        # Caller holds STATE_LOCK. Delegates physical cleanup to the selected store.
+        return self.storage.cleanup_deleted(intent)
+
 
 
 _memory: GuardedConversationMemory | None = None
@@ -270,7 +314,7 @@ def get_chat_memory() -> GuardedConversationMemory:
     with STATE_LOCK:
         if _memory is None:
             try:
-                _memory = GuardedConversationMemory(ApprovedConversationMemory())
+                _memory = GuardedConversationMemory(create_memory_store())
             except ChatMemoryError:
                 raise
             except Exception as exc:

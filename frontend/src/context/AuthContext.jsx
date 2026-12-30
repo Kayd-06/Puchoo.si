@@ -56,6 +56,26 @@ export function AuthProvider({ children, loadSession = true }) {
     return () => window.removeEventListener('puchoo:unauthorized', handleUnauthorized);
   }, []);
 
+  const tempExpiresAt = user?.temporary_access?.expires_at || null;
+  useEffect(() => {
+    if (!loadSession || !tempExpiresAt) return undefined;
+    const expiryMs = new Date(tempExpiresAt).getTime();
+    if (Number.isNaN(expiryMs)) return undefined;
+    const delayMs = Math.max(500, Math.min(expiryMs - Date.now() + 1000, 2_147_483_647));
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      api('/api/v1/auth/me')
+        .then((nextUser) => {
+          if (!cancelled) setUser(nextUser);
+        })
+        .catch(() => {});
+    }, delayMs);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [loadSession, tempExpiresAt]);
+
   const value = useMemo(
     () => ({
       user,
@@ -81,6 +101,11 @@ export function AuthProvider({ children, loadSession = true }) {
         const result = await verifyEmailChangeRequest(payload);
         setUser(result.user);
         return result.user;
+      },
+      async refreshUser() {
+        const nextUser = await api('/api/v1/auth/me');
+        setUser(nextUser);
+        return nextUser;
       },
       async updateProfileImage(imageUrl) {
         const nextUser = await updateProfileImageRequest(imageUrl);
