@@ -232,6 +232,9 @@ def focus_schema_for_question(
     words = {_stem(word) for word in re.findall(r"[a-z][a-z0-9]+", question.lower())} - _FOCUS_STOPWORDS
     if not words:
         return schema, []
+    from apps.core.schema_synonyms import synonym_expanded_words
+
+    words |= synonym_expanded_words(schema, question)
     column_words = [set().union(*(_identifier_words(column) for column in table.columns)) for table in tables]
     shared = {
         word for word in set().union(*column_words)

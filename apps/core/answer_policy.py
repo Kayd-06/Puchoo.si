@@ -27,6 +27,15 @@ For routine analytics, choose the following conventions and disclose the actual 
   term boundaries, scholarships and eligibility must come from stored rules or the user;
   never invent them. 'Latest term' uses recorded term dates, not an invented semester.
 - Use NULL/undefined for ratios with zero denominators, not zero or fabricated values.
+- Everyday synonyms of existing columns or values are not missing data. For example,
+  "class 10", "std 10" or "10th standard" means the grade/class column with the stored
+  value such as 'Grade 10'; "score" means marks. Map them to the existing column and
+  the stored value, and disclose the mapping in assumptions (for example, "Matched
+  'class 10' to grade = 'Grade 10'"). Do not set answer_status='unavailable' only
+  because the user's word differs from the column name. If the synonym could match two
+  different columns and the question does not make it clear, ask a short clarifying
+  question. Concepts that no column or value represents (for example bus routes when
+  there is no transport data) are still unavailable.
 Do not ask about net versus gross sales, ordinary active-customer definitions, or the
 reference date when these conventions answer the question. Never invent tables, columns,
 join relationships, missing costs, refunds, campaign attribution, or causal evidence.

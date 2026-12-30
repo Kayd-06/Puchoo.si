@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 
 from apps.core.semantic_layer import parse_schema
+from apps.core.schema_synonyms import synonym_matches
 
 
 @dataclass(frozen=True)
@@ -93,10 +94,14 @@ def classify_question_scope(schema: str, question: str) -> QuestionScope:
             schema_tokens.update(_tokens(column))
 
     question_tokens = _tokens(question)
-    has_schema_anchor = bool(question_tokens & schema_tokens)
+    synonym_words = {
+        word for match in synonym_matches(schema, question) for word in _variants(match.user_word)
+    }
+    has_schema_anchor = bool(question_tokens & schema_tokens) or bool(question_tokens & synonym_words)
     has_analytics_intent = bool(_ANALYTICS_PATTERN.search(question))
     unmatched_tokens = {
-        token for token in question_tokens if not (_variants(token) & schema_tokens)
+        token for token in question_tokens
+        if not (_variants(token) & schema_tokens) and not (_variants(token) & synonym_words)
     }
 
     if has_schema_anchor and (has_analytics_intent or not unmatched_tokens):
