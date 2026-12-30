@@ -23,7 +23,7 @@ from backend.models import (
 )
 
 
-SAFE_METADATA_KEYS = {"dialect", "tables", "row_count", "columns", "description"}
+SAFE_METADATA_KEYS = {"dialect", "tables", "row_count", "columns", "description", "semantic_config"}
 
 
 def _local_source_ref(workspace: dict[str, Any]) -> str | None:

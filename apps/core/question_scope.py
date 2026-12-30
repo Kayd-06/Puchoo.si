@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from apps.core.semantic_layer import parse_schema
+from apps.core.semantic_layer import WorkspaceSemanticConfig, parse_schema, resolve_entities
+from apps.core.schema_synonyms import synonym_matches
 
 
 @dataclass(frozen=True)
@@ -80,7 +81,12 @@ def _tokens(value: str) -> set[str]:
     return result
 
 
-def classify_question_scope(schema: str, question: str) -> QuestionScope:
+def classify_question_scope(
+    schema: str,
+    question: str,
+    *,
+    semantic_config: WorkspaceSemanticConfig | None = None,
+) -> QuestionScope:
     """Classify how well a question is anchored to the active schema."""
 
     if _NON_DATA_PATTERN.search(question):
@@ -92,11 +98,25 @@ def classify_question_scope(schema: str, question: str) -> QuestionScope:
         for column in table.columns:
             schema_tokens.update(_tokens(column))
 
+    if semantic_config and semantic_config.entities:
+        for entity in semantic_config.entities:
+            schema_tokens.update(_tokens(entity.name))
+            schema_tokens.update(_tokens(entity.table))
+            schema_tokens.update(_tokens(entity.id_column))
+            for synonym in entity.synonyms:
+                schema_tokens.update(_tokens(synonym))
+
     question_tokens = _tokens(question)
-    has_schema_anchor = bool(question_tokens & schema_tokens)
+    resolution = resolve_entities(question, semantic_config, schema=schema) if semantic_config else None
+    has_entity_anchor = bool(resolution and (resolution.matched_entities or resolution.ambiguous))
+    synonym_words = {
+        word for match in synonym_matches(schema, question) for word in _variants(match.user_word)
+    }
+    has_schema_anchor = bool(question_tokens & schema_tokens) or has_entity_anchor or bool(question_tokens & synonym_words)
     has_analytics_intent = bool(_ANALYTICS_PATTERN.search(question))
     unmatched_tokens = {
-        token for token in question_tokens if not (_variants(token) & schema_tokens)
+        token for token in question_tokens
+        if not (_variants(token) & schema_tokens) and not (_variants(token) & synonym_words)
     }
 
     if has_schema_anchor and (has_analytics_intent or not unmatched_tokens):
