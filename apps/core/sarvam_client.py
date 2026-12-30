@@ -10,6 +10,11 @@ from typing import Any
 
 from httpx import HTTPError
 
+from apps.core.indian_languages import (
+    SARVAM_TRANSLATION_LANGUAGE_CODES,
+    normalize_language_code,
+)
+
 
 DEFAULT_STT_MODEL = "saaras:v3"
 DEFAULT_TRANSLATION_MODEL = "sarvam-translate:v1"
@@ -91,9 +96,20 @@ class SarvamClient:
             language_code=language_code if isinstance(language_code, str) and language_code.strip() else None,
         )
 
+    @staticmethod
+    def _translation_language(language_code: str, *, field: str) -> str:
+        """Normalize and check a language before it is sent to Sarvam Translate."""
+
+        normalized = normalize_language_code(language_code)
+        if normalized is None or normalized not in SARVAM_TRANSLATION_LANGUAGE_CODES:
+            raise ValueError(f"{field} is not a supported translation language.")
+        return normalized
+
     def translate(self, text: str, target_language: str, *, source_language: str = "en-IN") -> str:
         if not text.strip():
             raise ValueError("Text is required for translation.")
+        target_language = self._translation_language(target_language, field="target_language")
+        source_language = self._translation_language(source_language, field="source_language")
         if len(text) > MAX_TRANSLATION_CHARS:
             raise ValueError(f"Translation supports at most {MAX_TRANSLATION_CHARS} characters; shorten the complete text.")
         # SDK HTTP failures use ApiError rather than httpx.HTTPError. Keep
