@@ -356,12 +356,12 @@ def test_migration_0019_is_reversible(tmp_path):
         assert {"reminder_send_logs", "reminder_opt_outs"} <= tables
 
         config = database._alembic_config()
-        command.downgrade(config, "20261121_0018")
+        command.downgrade(config, "20261225_0019")
         tables_after_down = set(inspect(database.engine).get_table_names())
         assert "reminder_send_logs" not in tables_after_down
         assert "reminder_opt_outs" not in tables_after_down
 
-        command.upgrade(config, "20261225_0019")
+        command.upgrade(config, "20261225_0020")
         tables_after_up = set(inspect(database.engine).get_table_names())
         assert {"reminder_send_logs", "reminder_opt_outs"} <= tables_after_up
     finally:

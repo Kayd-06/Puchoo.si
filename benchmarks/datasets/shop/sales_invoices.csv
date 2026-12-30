@@ -1,0 +1,11 @@
+invoice_id,customer_id,invoice_date,total_amount,payment_status
+101,1,2026-10-05,800,paid
+102,2,2026-10-18,1600,unpaid
+103,3,2026-11-02,450,partial
+104,1,2026-11-12,300,paid
+105,4,2026-11-20,1500,unpaid
+106,5,2026-12-03,640,paid
+107,6,2026-12-08,225,unpaid
+108,2,2026-12-15,900,partial
+109,3,2026-12-18,150,paid
+110,4,2026-09-22,750,paid
