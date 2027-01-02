@@ -139,7 +139,7 @@ it('waits for review and confirms only checked changes', async () => {
   expect(fetchApi).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText('Remove row')).not.toBeChecked();
   fireEvent.click(screen.getByLabelText('Standardize city'));
-  fireEvent.click(screen.getByRole('button', { name: 'Import with 1 change' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Import with 1 change · Create company' }));
   expect(await screen.findByText('Import Successful')).toBeVisible();
   expect(fetchApi.mock.calls[1][0]).toBe('/workspaces/import/confirm');
   expect(fetchApi.mock.calls[1][1].body.get('corrections')).toBe('keep');

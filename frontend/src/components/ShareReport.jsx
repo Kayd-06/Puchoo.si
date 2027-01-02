@@ -2,26 +2,55 @@ import { useRef, useState } from 'react';
 import { renderReportPdf } from '../utils/reportExport';
 import { reportTable } from '../utils/reportDocument';
 
+const REPORT_LIMIT = 950;
+
+function clip(text, limit) {
+  const characters = Array.from(text);
+  if (characters.length <= limit) return text;
+  if (limit <= 0) return '';
+  return characters.slice(0, limit - 1).join('') + '…';
+}
+
 function shortReport(result, verification) {
   const { record, presentation } = result;
   const table = reportTable(result);
-  const lines = [
+  // Warnings about the answer come first, but they must not push the question
+  // and the rows out of a shortened report.
+  const warnings = [
     verification,
     record.answer_status === 'partial' && 'Partial answer',
+    record.truncated &&
+      'Partial result: only the first ' +
+        (record.row_count ?? table.rows.length) +
+        ' rows are shown because the row limit was reached.',
     record.scope_warning,
     ...(record.limitations || []),
+  ].filter(Boolean);
+  const main = [
     record.question,
     presentation?.headline,
     !table.rows.length && presentation?.detail,
   ];
   if (table.rows.length) {
-    if (table.rows.length > 3) lines.push('First 3 rows');
+    if (table.rows.length > 3) main.push('First 3 rows');
     for (const row of table.rows.slice(0, 3)) {
-      lines.push(row.map((value, i) => `${table.labels[i]}: ${value}`).join(' · '));
+      main.push(row.map((value, i) => table.labels[i] + ': ' + value).join(' · '));
     }
   }
-  const text = lines.filter(Boolean).join('\n');
-  return text.length > 950 ? Array.from(text).slice(0, 945).join('') + '…' : text;
+  const mainText = main.filter(Boolean).join('\n');
+  const warningText = warnings.join('\n');
+  const text = [warningText, mainText].filter(Boolean).join('\n');
+  if (Array.from(text).length <= REPORT_LIMIT) return text;
+  if (!warningText) return clip(mainText, REPORT_LIMIT);
+  const mainLength = Array.from(mainText).length;
+  // Keep at least half of the report for the question and rows.
+  const keptMain = clip(
+    mainText,
+    mainLength > REPORT_LIMIT / 2 ? Math.ceil(REPORT_LIMIT / 2) : mainLength,
+  );
+  const warningBudget =
+    REPORT_LIMIT - Array.from(keptMain).length - (keptMain && warningText ? 1 : 0);
+  return [clip(warningText, warningBudget), keptMain].filter(Boolean).join('\n');
 }
 
 export default function ShareReport({ result, verification }) {

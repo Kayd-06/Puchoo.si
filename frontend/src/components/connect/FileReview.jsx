@@ -12,6 +12,11 @@ export default function FileReview({ reports, selected = [], onChange, busy }) {
               are disabled for partial checks.
             </p>
           )}
+          {report.alerts.length > 0 && (
+            <p className="file-review-note">
+              These alerts describe the original file, before any corrections.
+            </p>
+          )}
           {report.alerts.map((alert) => (
             <p key={alert}>
               <strong>Worth checking</strong> · {alert}

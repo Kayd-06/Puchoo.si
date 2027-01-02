@@ -31,7 +31,7 @@ const capabilities = [
     title: 'Voice input',
     icon: AudioLines,
     description:
-      'Speak the question instead of typing. Puchoo.si transcribes your question and can read the answer summary aloud.',
+      "Speak the question instead of typing. Gnani's speech service turns your voice recording into text, and can read the answer summary aloud.",
   },
   {
     id: 'approve',
@@ -160,7 +160,7 @@ const faqs = [
     category: 'Languages',
     question: 'Which languages can I use, and what does Sarvam AI do?',
     answer:
-      'You can type or speak in English or Indian languages. Sarvam AI translates the question to English and translates the answer back.',
+      "You can type or speak in English or Indian languages. Gnani's speech service processes voice recordings and spoken playback. Sarvam AI translates the question to English and translates the answer back.",
   },
   {
     category: 'Languages',

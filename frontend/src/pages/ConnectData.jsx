@@ -734,9 +734,9 @@ export default function ConnectData() {
                     />
                     <button type="button" className="connect-submit" onClick={uploadFiles}>
                       {review
-                        ? corrections.length
-                          ? `Import with ${corrections.length} ${corrections.length === 1 ? 'change' : 'changes'}`
-                          : 'Import unchanged'
+                        ? `${corrections.length ? `Import with ${corrections.length} ${corrections.length === 1 ? 'change' : 'changes'}` : 'Import unchanged'} · ${
+                            targetCompany ? `Add to ${targetCompany.name}` : 'Create company'
+                          }`
                         : targetCompany
                           ? `Add to ${targetCompany.name}`
                           : 'Create company'}{' '}

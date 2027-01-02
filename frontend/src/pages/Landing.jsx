@@ -483,7 +483,10 @@ function SarvamSection() {
             <div>
               <span className="puchoo-sarvam-label">01 / ASK</span>
               <h3>Start in your language.</h3>
-              <p>Type or speak your question in a supported language.</p>
+              <p>
+                Type your question, or speak it. Gnani&apos;s speech service turns voice recordings
+                into text.
+              </p>
             </div>
           </li>
           <li>
@@ -506,7 +509,10 @@ function SarvamSection() {
             <div>
               <span className="puchoo-sarvam-label">03 / LISTEN</span>
               <h3>Hear the answer.</h3>
-              <p>Read the answer in your language or use playback to hear it.</p>
+              <p>
+                Read the answer in your language, or use playback to hear it. Gnani&apos;s speech
+                service creates the spoken audio.
+              </p>
             </div>
           </li>
         </ol>
@@ -543,7 +549,7 @@ function CommonQuestions() {
           ],
           [
             'What does Sarvam AI do?',
-            'Sarvam AI translates supported questions to English and translates the answer back. Puchoo.si validates and runs the read-only query.',
+            "Sarvam AI translates supported questions to English and translates the answer back. Gnani's speech service processes voice recordings and spoken playback. Puchoo.si validates and runs the read-only query.",
           ],
           [
             'Where do I start?',

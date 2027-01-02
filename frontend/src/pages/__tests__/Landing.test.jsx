@@ -18,7 +18,12 @@ it('explains speech and translation in a dedicated Sarvam section', () => {
     screen.getByRole('region', { name: 'Your language. Powered by Sarvam AI.' }),
   ).toBeInTheDocument();
   expect(screen.getByText(/Sarvam AI translates the question to English/)).toBeInTheDocument();
-  expect(screen.queryByText(/gnani/i)).not.toBeInTheDocument();
+  expect(document.body.textContent).toMatch(/Gnani's speech service processes voice recordings/);
+  expect(
+    screen.getByText(/Gnani's speech service turns voice recordings into text/),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Gnani's speech service creates the spoken audio/)).toBeInTheDocument();
+  expect(screen.queryByText(/partner/i)).not.toBeInTheDocument();
 });
 
 it('lets visitors pause the guided demo and select a step', () => {
