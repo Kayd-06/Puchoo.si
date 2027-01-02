@@ -155,7 +155,8 @@ def create_uploaded_sqlite_workspace(name: str, filename: str, contents: bytes) 
 
 
 def create_tabular_workspace(
-    name: str, filename: str, contents: bytes, *, storage_dir: Path | None = None, table_name: str = ""
+    name: str, filename: str, contents: bytes, *, storage_dir: Path | None = None, table_name: str = "",
+    prepared_frames: dict[str, pd.DataFrame] | None = None,
 ) -> Workspace:
     """Create a session-local SQLite workspace from an uploaded CSV/XLSX file.
 
@@ -179,7 +180,7 @@ def create_tabular_workspace(
         with tempfile.NamedTemporaryFile(prefix="pucho_import_", suffix=".db", dir=destination, delete=False) as temporary_file:
             sqlite_path = Path(temporary_file.name)
 
-        dataframes = read_tabular(filename, contents)
+        dataframes = prepared_frames if prepared_frames is not None else read_tabular(filename, contents)
     except UploadLimitError:
         if sqlite_path:
             sqlite_path.unlink(missing_ok=True)

@@ -403,3 +403,57 @@ html[data-theme='light'] #root .app-container .ask-page {
 #root .app-container .ask-page.has-result .ask-results {
   padding-top: 20px;
 }
+.starter-questions,
+.share-report footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+  margin: 16px auto 0;
+}
+.starter-questions {
+  max-width: 720px;
+}
+.starter-questions button {
+  border: 1px solid var(--ask-border);
+  background: var(--ask-surface);
+  color: var(--ask-text);
+  padding: 8px 14px;
+  border-radius: 18px;
+  font-size: 13px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.starter-questions button:hover {
+  border-color: var(--ask-focus);
+}
+.share-report {
+  margin: auto;
+  width: min(480px, 94vw);
+  padding: 22px;
+  border-radius: 18px;
+  white-space: normal;
+  color: var(--ask-text);
+  background: var(--ask-surface);
+  border: 1px solid var(--ask-border);
+}
+.share-report::backdrop {
+  background: rgb(0 0 0 / 65%);
+}
+.share-report p {
+  font-size: 14px;
+  line-height: 1.5;
+  margin: 10px 0;
+  color: var(--ask-muted);
+}
+.share-report textarea {
+  width: 100%;
+  height: min(32vh, 240px);
+  padding: 12px;
+  resize: vertical;
+  background: var(--ask-badge-bg);
+  color: inherit;
+  font: inherit;
+  border: 1px solid var(--ask-border);
+  border-radius: 8px;
+}

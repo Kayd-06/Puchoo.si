@@ -3,7 +3,7 @@ import { Cookie, ShieldCheck, X } from 'lucide-react';
 
 const ACKNOWLEDGED = 'puchoo-essential-cookie-notice-v1';
 
-export default function SessionPrivacyNotice() {
+export default function SessionPrivacyNotice({ embedded = false }) {
   const [visible, setVisible] = useState(() => window.localStorage.getItem(ACKNOWLEDGED) !== '1');
   function dismiss() {
     window.localStorage.setItem(ACKNOWLEDGED, '1');
@@ -14,10 +14,10 @@ export default function SessionPrivacyNotice() {
 
   return (
     <aside
-      role="dialog"
+      role={embedded ? 'region' : 'dialog'}
       aria-label="Essential cookie notice"
       aria-live="polite"
-      className="puchoo-cookie-notice fixed right-4 bottom-4 z-[100] w-[min(430px,calc(100vw-2rem))] overflow-hidden rounded-3xl border border-white/20 bg-[#0b1831]/95 p-5 text-white shadow-[0_24px_70px_rgba(3,10,26,.48)]"
+      className={`puchoo-cookie-notice ${embedded ? 'relative mx-auto mb-4 w-full max-w-[430px]' : 'fixed right-4 bottom-4 z-[100] w-[min(430px,calc(100vw-2rem))]'} overflow-hidden rounded-3xl border border-white/20 bg-[#0b1831]/95 p-5 text-white shadow-[0_24px_70px_rgba(3,10,26,.48)]`}
     >
       <div className="pointer-events-none absolute -top-16 -right-12 h-40 w-40 rounded-full bg-[#769dff]/20 blur-3xl" />
       <div className="relative flex gap-4">

@@ -113,3 +113,34 @@ describe('connect data states', () => {
     expect(screen.getByText(/available for verified, read-only analysis/)).toBeInTheDocument();
   });
 });
+
+it('waits for review and confirms only checked changes', async () => {
+  fetchApi
+    .mockReset()
+    .mockResolvedValueOnce({
+      kind: 'table',
+      insights: [
+        {
+          summary: 'Sales has 2 records.',
+          issues: ['Repeated rows'],
+          alerts: ['Sales fell 45%'],
+          fixes: [
+            { id: 'keep', label: 'Standardize city' },
+            { id: 'skip', label: 'Remove row' },
+          ],
+        },
+      ],
+    })
+    .mockResolvedValueOnce({ workspace: { id: 'ws1', name: 'Demo', source_type: 'spreadsheet' } });
+  chooseFile();
+  fireEvent.click(screen.getByRole('button', { name: /create company/i }));
+  expect(await screen.findByText('Sales has 2 records.')).toBeVisible();
+  expect(screen.getByText(/Sales fell/)).toBeVisible();
+  expect(fetchApi).toHaveBeenCalledTimes(1);
+  expect(screen.getByLabelText('Remove row')).not.toBeChecked();
+  fireEvent.click(screen.getByLabelText('Standardize city'));
+  fireEvent.click(screen.getByRole('button', { name: 'Import with 1 change · Create company' }));
+  expect(await screen.findByText('Import Successful')).toBeVisible();
+  expect(fetchApi.mock.calls[1][0]).toBe('/workspaces/import/confirm');
+  expect(fetchApi.mock.calls[1][1].body.get('corrections')).toBe('keep');
+});

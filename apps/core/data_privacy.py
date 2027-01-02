@@ -151,6 +151,19 @@ def install_log_redaction() -> None:
 
     def factory(*args: Any, **kwargs: Any) -> logging.LogRecord:
         record = current(*args, **kwargs)
+        if record.name == "uvicorn.access" and isinstance(record.args, tuple) and len(record.args) == 5:
+            # Uvicorn's access formatter needs the structured arguments.
+            address, method, path, version, status = record.args
+            record.args = (
+                scrub_text(str(address)),
+                scrub_text(str(method)),
+                scrub_text(str(path).partition("?")[0]),
+                scrub_text(str(version)),
+                status,
+            )
+            if record.exc_info and record.exc_info[0] is not None:
+                record.exc_text = safe_exception_text(record.exc_info)
+            return record
         try:
             message = record.getMessage()
         except Exception:  # A bad format string must not break logging.

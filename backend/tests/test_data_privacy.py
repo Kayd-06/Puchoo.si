@@ -252,3 +252,17 @@ def test_uploaded_spreadsheet_schema_for_the_model_has_no_cell_values(tmp_path, 
     for secret in (PARTY, EMAIL, "48250", "824"):
         assert secret not in schema
     assert "particulars" in schema and "vch_type" in schema
+
+
+def test_uvicorn_access_formatter_keeps_status_and_omits_query_string():
+    from uvicorn.logging import AccessFormatter
+
+    data_privacy.install_log_redaction()
+    record = logging.getLogger("uvicorn.access").makeRecord(
+        "uvicorn.access", logging.INFO, __file__, 1,
+        '%s - "%s %s HTTP/%s" %d',
+        ("127.0.0.1:8001", "GET", f"/api/health?value={EMAIL}", "1.1", 200),
+        None,
+    )
+    message = AccessFormatter('%(request_line)s %(status_code)s').format(record)
+    assert message == "GET /api/health HTTP/1.1 200 OK"

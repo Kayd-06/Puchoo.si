@@ -1,6 +1,6 @@
 # Puchoo.si
 
-Puchoo.si is a multilingual analytics workspace built with React and FastAPI. Users connect a data source, ask a question by typing or speaking, and receive results from guarded read-only SQL. The public landing page includes a product walkthrough, language and Gnani sections, FAQs, and an interactive letterform footer.
+Puchoo.si is a multilingual analytics workspace built with React and FastAPI. Users connect a data source, ask a question by typing or speaking, and receive results from guarded read-only SQL. The public landing page includes a product walkthrough, language and Sarvam AI sections, FAQs, and an interactive letterform footer.
 
 **Submitting a question automatically runs guarded read-only SQL.** SQL inspection is available afterward through **View query**. No mandatory Run/Cancel or second approval UI is part of the normal flow. Verification is advisory: distinguish a verified result from a mismatch or unavailable verification.
 
@@ -254,3 +254,14 @@ CI runs migration checks, Python tests, frontend tests/lint/build/formatting, an
 Generated verification output under `reports/`, Python caches, dependencies, local environment files, and runtime data are ignored by Git. This README is the repository's consolidated setup and maintenance guide.
 
 The presentation/video script is [gnani_script.md](gnani_script.md). Keep this file during repository cleanups.
+
+## Review a spreadsheet and share a summary
+
+1. Sign in as an owner or admin. In Connect, select [the synthetic sales example](tests/fixtures/sales-review.csv) and choose Create company.
+2. Review the eight rows before saving. The final day has sales of 55 against a seven-day average of 100, so expect a 45% drop alert. Select the city correction and import. The original CSV stays unchanged.
+3. Choose Ask your data, select “Show total sales by product” and run the question. Expect Pen with sales of 755. The suggestions use the current table and column names. Selecting one only fills the input.
+4. Choose Share report. Check the verification status, remove any sensitive information, then copy or save the edited summary as a PDF. Opening WhatsApp sends the draft text to WhatsApp in a URL that may appear in browser history. Sending to a recipient is a separate step.
+
+Plain CSV and XLSX previews check up to 25,000 rows per sheet and 300,000 cells per file. A partial check shows its coverage and offers no changes or business alerts. Each fully checked sheet offers up to 24 corrections for duplicate rows and case or spacing variants. Missing entries, repeated IDs and unrecognised dates are flagged for manual review. Dates are interpreted year-first or day-first. Tally reports and custom-header layouts retain their separate previews.
+
+Alerts are import-time checks. Sales, revenue or refund totals must differ by at least 40% from the previous seven recorded days' average. Attendance below 60% is counted by record. The app does not infer unique students or monitor the source in the background.

@@ -1,3 +1,5 @@
+import StarterQuestions from '../components/StarterQuestions';
+import ShareReport from '../components/ShareReport';
 import { splitAnalyses } from '../utils/splitAnalyses';
 import { analysisLabels } from '../utils/analysisLanguage';
 import { findLanguage, languageLabel, speechLanguageOrFallback } from '../utils/languages';
@@ -1539,6 +1541,18 @@ export default function AskData() {
             </div>
           )}
 
+          {activeWorkspace?.id && !sourceNeedsReupload && !continuation && (
+            <StarterQuestions
+              key={identity}
+              workspaceId={activeWorkspaceId}
+              hidden={Boolean(question || loading || result || voiceState !== 'idle')}
+              onChoose={(value) => {
+                setQuestionLanguage(null);
+                setQuestion(value);
+                document.querySelector('.ask-prompt-shell textarea')?.focus();
+              }}
+            />
+          )}
           {/* A rerun inside a multi-question answer keeps the other answers in place. */}
           {loading && !result && analyses.length === 0 && <ResultGenerationPreview />}
 
@@ -1843,6 +1857,11 @@ export default function AskData() {
                           Jump to chart
                         </button>
                       )}
+                      <ShareReport
+                        key={result.record.id || result.record.question}
+                        result={result}
+                        verification={verificationBadge.label}
+                      />
                       <button type="button" onClick={downloadReportCsv}>
                         <Download size={14} /> Download CSV
                       </button>

@@ -339,4 +339,45 @@ describe('batch upload', () => {
     expect(confirms[0]).toMatchObject({ fileName: 'Bank Book.xlsx', label: 'Bank Book' });
     expect(confirms[1].label).toBeUndefined();
   });
+
+  it('sends only the corrections checked for each plain file', async () => {
+    const confirms = mockServer({
+      'sales.csv': {
+        ...PLAIN,
+        insights: [
+          {
+            summary: 'sales has 3 records.',
+            issues: ['1 repeated row'],
+            alerts: ['Sales fell 45%'],
+            fixes: [
+              { id: 'city-fix', label: 'city · “delhi” → “Delhi” (1 row)' },
+              { id: 'dup-fix', label: 'Remove duplicate data row 3 (spreadsheet row 4)' },
+            ],
+            checked: 3,
+            total: 3,
+          },
+        ],
+      },
+      'targets.csv': { ...PLAIN },
+    });
+    renderBatch([file('sales.csv'), file('targets.csv')]);
+    await waitForPreviews();
+    expect(screen.getByText('sales has 3 records.')).toBeVisible();
+    expect(
+      screen.getByText('These alerts describe the original file, before any corrections.'),
+    ).toBeVisible();
+    expect(
+      screen.getByLabelText('Remove duplicate data row 3 (spreadsheet row 4)'),
+    ).not.toBeChecked();
+    fireEvent.click(screen.getByLabelText('city · “delhi” → “Delhi” (1 row)'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'New company name' }), {
+      target: { value: 'Demo Traders' },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: /Save 2 files to a new company/ }));
+    });
+    await waitFor(() => expect(confirms).toHaveLength(2));
+    expect(confirms.find((item) => item.fileName === 'sales.csv').corrections).toBe('city-fix');
+    expect(confirms.find((item) => item.fileName === 'targets.csv').corrections).toBeUndefined();
+  });
 });

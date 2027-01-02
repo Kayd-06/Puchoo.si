@@ -1041,7 +1041,7 @@ def approve_pending_query(
             "no_rows": localize("No rows returned."),
             "view_sql": localize("View generated SQL"),
             "read_only_query": localize("Read-only query"),
-            "interpretation": localize("How Pucho interpreted this request"),
+            "interpretation": localize("How Puchoo.si interpreted this request"),
             "view_details": localize("View details"),
             "verified_match": localize("Verified match"),
             "needs_review": localize("Needs review"),
