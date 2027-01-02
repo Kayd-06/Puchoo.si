@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field
 from backend import emailer
 from backend.authorization import base_role, capabilities_for, effective_role, tenant_id_for
 from backend.config import settings
-from backend.query_plans import account_query_plan, free_daily_limit
+from backend.query_plans import account_query_plan, default_sql_model, free_daily_limit
 from backend.workspace_repository import WorkspaceRepository
 from backend.database import get_db
 from backend.emailer import EmailDeliveryError
@@ -125,11 +125,12 @@ def _active_temp_response(user: User) -> ActiveTemporaryAccessResponse | None:
 
 
 def _user_response(user: User) -> UserResponse:
-    query_plan = account_query_plan(user.id)
+    query_plan = account_query_plan(user)
     return UserResponse(
         id=user.id,
         query_plan=query_plan,
         free_daily_queries=free_daily_limit() if query_plan == "free" else None,
+        sql_model_default=None if query_plan else default_sql_model(),
         full_name=user.full_name,
         email=user.email,
         workspace_type=user.workspace_type,

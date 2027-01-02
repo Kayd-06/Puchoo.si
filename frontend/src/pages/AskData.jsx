@@ -703,7 +703,7 @@ export default function AskData() {
   } = useAppContext();
   const sourceNeedsReupload = needsReupload(activeWorkspace);
   const { user } = useAuth();
-  const [sqlModel, setSqlModel] = useState('qwen');
+  const [sqlModel, setSqlModel] = useState(null);
   const scope = chatScope(user, activeWorkspaceId);
   const currentScope = useRef(scopeKey(scope));
   const identity = scopeKey(scope);
@@ -855,7 +855,7 @@ export default function AskData() {
       question: query,
       language_code: questionLanguage,
       clarifications: answers,
-      ...(!user?.query_plan && { model: sqlModel }),
+      ...(!user?.query_plan && sqlModel && sqlModel !== 'server' && { model: sqlModel }),
     });
 
   // Generate one question and run it without replacing the visible result.
@@ -1471,18 +1471,31 @@ export default function AskData() {
               {user?.query_plan ? (
                 <p className="ask-query-plan">
                   {user.query_plan === 'free'
-                    ? `Free · Local model · ${user.free_daily_queries} queries per day`
+                    ? `Free · Qwen on the backend server · ${user.free_daily_queries} queries per day`
                     : 'Paid · DeepSeek'}
                 </p>
               ) : (
                 <label className="ask-model-picker">
                   AI model
                   <select
-                    value={sqlModel}
+                    value={
+                      sqlModel ||
+                      (user?.sql_model_default === 'qwen' || user?.sql_model_default === 'deepseek'
+                        ? user.sql_model_default
+                        : 'server')
+                    }
                     onChange={(event) => setSqlModel(event.target.value)}
                     disabled={loading}
                   >
-                    <option value="qwen">Qwen2.5 Coder (local)</option>
+                    {user?.sql_model_default !== 'qwen' &&
+                      user?.sql_model_default !== 'deepseek' && (
+                        <option value="server">
+                          {user?.sql_model_default === 'claude'
+                            ? 'Server default (Claude)'
+                            : 'Server default'}
+                        </option>
+                      )}
+                    <option value="qwen">Qwen2.5 Coder (on the backend server)</option>
                     <option value="deepseek">DeepSeek</option>
                   </select>
                 </label>

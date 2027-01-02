@@ -33,7 +33,7 @@ from apps.core.llm_client import (
 )
 from apps.core.spreadsheet_grounding import spreadsheet_feedback
 from apps.core.repair_semantics import repair_preserves_query, RepairMeaningError
-from apps.core.verification import get_verifier, verification_unavailable, DeepSeekVerifier
+from apps.core.verification import get_verifier, verification_unavailable
 from apps.core.question_scope import classify_question_scope
 from apps.core.workspaces import get_schema_catalog, get_schema_snapshot
 from apps.core.sarvam_client import SarvamClient, SarvamConfigurationError, MAX_TRANSLATION_CHARS
@@ -397,9 +397,22 @@ def _workspace_executor(workspace: Dict[str, Any], controls: Dict[str, Any]) -> 
 
 def _sql_client(model: SQLModel | None):
     if model == "qwen":
+        try:
+            from dotenv import load_dotenv
+            load_dotenv()
+        except ImportError:
+            pass
         return LocalMLXSQLClient(
-            endpoint=os.getenv("PUCHOO_FREE_MODEL_URL") or "http://127.0.0.1:11434/v1/chat/completions",
-            model=os.getenv("PUCHOO_FREE_MODEL_NAME") or "qwen2.5-coder:7b",
+            endpoint=(
+                os.getenv("PUCHOO_FREE_MODEL_URL")
+                or os.getenv("LOCAL_SQL_MODEL_URL")
+                or "http://127.0.0.1:11434/v1/chat/completions"
+            ),
+            model=(
+                os.getenv("PUCHOO_FREE_MODEL_NAME")
+                or os.getenv("LOCAL_SQL_MODEL_NAME")
+                or "qwen2.5-coder:7b"
+            ),
             request_style="chat",
         )
     if model == "deepseek":
@@ -415,8 +428,8 @@ def _model_for_plan(plan: QueryPlan | None) -> SQLModel | None:
     return None
 
 
-def _pending_sql_model(user_id: str, proposal: dict) -> SQLModel | None:
-    current_plan = account_query_plan(user_id)
+def _pending_sql_model(user: Any, proposal: dict) -> SQLModel | None:
+    current_plan = account_query_plan(user)
     saved_model = proposal.get("sql_model")
     # A downgrade or an originally local proposal must prevent a hosted call.
     if current_plan == "free" or saved_model == "qwen" or proposal.get("query_plan") == "free":
@@ -426,8 +439,8 @@ def _pending_sql_model(user_id: str, proposal: dict) -> SQLModel | None:
     return _model_for_plan(current_plan)
 
 
-def _check_spreadsheet_evidence(model: SQLModel | None, workspace: dict) -> bool:
-    return model is not None and workspace.get("source_type") in {
+def _check_spreadsheet_evidence(workspace: dict) -> bool:
+    return workspace.get("source_type") in {
         "spreadsheet", "spreadsheet_collection", "file", "tally_report",
     }
 
@@ -446,13 +459,11 @@ def generate_query(
     question = request.question.strip()
     if not question:
         raise HTTPException(status_code=400, detail="Question cannot be empty.")
-    query_plan = account_query_plan(user.id)
+    query_plan = account_query_plan(user)
     plan_model = _model_for_plan(query_plan)
     if plan_model and request.model and request.model != plan_model:
         raise HTTPException(status_code=403, detail="This model is unavailable on your account plan.")
     sql_model = plan_model or request.model
-    if query_plan == "free":
-        charge_free_query(db, user.id)
     language_code = _spoken_language(request.language_code) or _infer_indic_language(question)
     cache_scope = None
     cache_generation = 0
@@ -467,6 +478,10 @@ def generate_query(
             cache_scope, db=db, user=user, workspace_id=workspace_id, question=question, started=started,
         )
         if cached_response is not None:
+            # A cached proposal answers the submitted question, so it counts once.
+            # Clarification prompts return before this point and are not cached.
+            if query_plan == "free":
+                charge_free_query(db, user.id)
             return cached_response
     try:
         planning_question = canonicalize_analytics_question(
@@ -518,6 +533,10 @@ def generate_query(
                 **({"scope_warning": scope_warning} if scope_warning else {}),
                 **clarification,
             }
+        # Charge only once the question will be answered or sent to a model.
+        # Clarification prompts are not charged; the follow-up that produces SQL is.
+        if query_plan == "free":
+            charge_free_query(db, user.id)
         deterministic_sql = (
             report_sql(schema, planning_question, dialect=workspace.get("dialect", "sqlite"))
             if canonical_report_question(planning_question)
@@ -610,7 +629,7 @@ def generate_query(
             public_plan = intent_plan.as_dict()
             structured_plan = None
         executor = _workspace_executor(workspace, controls)
-        check_spreadsheet_evidence = _check_spreadsheet_evidence(sql_model, workspace)
+        check_spreadsheet_evidence = _check_spreadsheet_evidence(workspace)
         max_attempts = 1
 
         if deterministic_sql:
@@ -618,6 +637,10 @@ def generate_query(
             guarded = executor.validate_query_plan(generated_sql)
             feedback = local_semantic_feedback(planning_question, generated_sql, schema)
             feedback.extend(plan_semantic_feedback(intent_plan, generated_sql, semantic_config=semantic_config))
+            if check_spreadsheet_evidence:
+                feedback.extend(spreadsheet_feedback(
+                    planning_question, guarded.sql, workspace.get("dialect", "sqlite"), schema=focused_schema
+                ))
             if feedback:
                 raise SQLGenerationError("The schema-based query does not preserve the requested meaning.")
             attempt = 0
@@ -673,6 +696,10 @@ def generate_query(
                         feedback.extend(plan_constraint_feedback(structured_plan, generated_sql))
                     else:
                         feedback.extend(plan_semantic_feedback(intent_plan, generated_sql))
+                    if check_spreadsheet_evidence:
+                        feedback.extend(spreadsheet_feedback(
+                            planning_question, guarded.sql, workspace.get("dialect", "sqlite"), schema=focused_schema
+                        ))
                     attempt = max_attempts + 1
                 if guarded is None or feedback:
                     logger.warning(
@@ -819,7 +846,7 @@ def _repair_proposal(
     The frontend may automatically run the replacement once; meaning must remain fixed.
     """
 
-    sql_model = _pending_sql_model(user.id, context)
+    sql_model = _pending_sql_model(user, context)
     client = _sql_client(sql_model)
     repair_usage_start = usage_offset(client)
     if not isinstance(client, LocalMLXSQLClient):
@@ -854,7 +881,7 @@ def _repair_proposal(
                 semantic_config=repair_semantic_config,
             )
         )
-    if _check_spreadsheet_evidence(sql_model, workspace):
+    if _check_spreadsheet_evidence(workspace):
         feedback.extend(spreadsheet_feedback(
             original_question, guarded_repair.sql, workspace.get("dialect", "sqlite"), schema=selected_schema
         ))
@@ -914,7 +941,7 @@ def approve_pending_query(
     proposal.setdefault("id", f"qry_{uuid4().hex[:12]}")
     proposal.setdefault("question", "")
     controls = session_manager.get_guardrails(workspace_id)
-    sql_model = _pending_sql_model(user.id, proposal)
+    sql_model = _pending_sql_model(user, proposal)
     answer_scope = None
     answer_generation = 0
     answer_key = None
@@ -998,7 +1025,7 @@ def approve_pending_query(
                     if sql_model == "qwen":
                         verification = verification_unavailable()
                     else:
-                        verifier = DeepSeekVerifier() if sql_model == "deepseek" else get_verifier()
+                        verifier = get_verifier()
                         verification_usage_start = usage_offset(verifier)
                         verification = verifier.verify(
                             question=proposal.get("processing_question", proposal["question"]),

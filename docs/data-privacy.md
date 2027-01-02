@@ -7,7 +7,7 @@ sends. It also lists what goes into the server logs.
 
 | Service | When | What is sent | What is never sent |
 | --- | --- | --- | --- |
-| DeepSeek (SQL planner and generator) | Every question | The question (in English), the schema: table names, column names and types, join hints, and short categorical hints such as `voucher_type: 'Sales'` | Rows, cell values, uploaded files, query results, report headers (company name, address, phone, email) |
+| DeepSeek (SQL planner and generator) | Questions sent to DeepSeek. A question uses Qwen on the backend server when that model is selected or the account is on the free plan | The question (in English), the schema: table names, column names and types, join hints, and short categorical hints such as `voucher_type: 'Sales'` | Rows, cell values, uploaded files, query results, report headers (company name, address, phone, email) |
 | DeepSeek or Anthropic (verifier) | After a query runs | The question, the SQL with its literals, the result's column names, a value kind per column (number/text) and the row count | Result rows. They are sent only if `PUCHOO_LLM_SHARE_RESULT_ROWS=1` |
 | Sarvam (translation) | Non-English questions and answers | The question, fixed UI labels, column labels, the headline label | Result cell text, unless `PUCHOO_TRANSLATE_RESULT_VALUES=1`. Headline numbers are never sent |
 | Gnani (voice) | Only when the user records audio or presses "read aloud" | The recording, or the answer text the user chose to hear | Anything the user did not ask to hear |

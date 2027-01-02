@@ -223,6 +223,7 @@ class UserResponse(BaseModel):
     temporary_access: ActiveTemporaryAccessResponse | None = None
     query_plan: Literal["free", "paid"] | None = None
     free_daily_queries: int | None = None
+    sql_model_default: Literal["qwen", "deepseek", "claude"] | None = None
 
 
 PROFILE_IMAGE_MAX_BYTES = 200 * 1024

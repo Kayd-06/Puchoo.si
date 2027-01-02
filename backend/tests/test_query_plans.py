@@ -47,7 +47,7 @@ def test_free_and_paid_use_distinct_providers_and_enforce_daily_limit(client, mo
         verifier_calls.append("paid")
         return NoVerifier()
 
-    monkeypatch.setattr(query, "DeepSeekVerifier", paid_verifier)
+    monkeypatch.setattr(query, "get_verifier", paid_verifier)
     user = client.get("/api/v1/auth/me").json()
     assert user["query_plan"] == "free"
     assert user["free_daily_queries"] == 500
@@ -182,7 +182,7 @@ def test_manual_switch_routes_each_request_and_preserves_query_model(client, mon
         verify_calls.append("deepseek")
         return NoVerifier()
 
-    monkeypatch.setattr(query, "DeepSeekVerifier", paid_verifier)
+    monkeypatch.setattr(query, "get_verifier", paid_verifier)
     upload = _confirm(client, "sales.csv", b"product,sales\nPen,50\nBook,40\n").json()
     workspace = upload["workspace"]["id"]
 
@@ -211,3 +211,168 @@ def test_manual_switch_routes_each_request_and_preserves_query_model(client, mon
     monkeypatch.setenv("PUCHOO_PAID_USER_IDS", "")
     assert submit("deepseek").status_code == 403
     assert provider_calls == ["qwen", "deepseek"]
+
+
+def _usage_count(user_id):
+    with database.SessionLocal() as db:
+        usage = db.get(DailyQueryUsage, user_id)
+        return 0 if usage is None else usage.count
+
+
+def test_auth_me_reports_the_server_default_model(client, monkeypatch):
+    monkeypatch.setenv("PUCHOO_QUERY_PLANS_ENABLED", "false")
+    monkeypatch.delenv("PUCHOO_SQL_PROVIDER", raising=False)
+    assert client.get("/api/v1/auth/me").json()["sql_model_default"] == "deepseek"
+    monkeypatch.setenv("PUCHOO_SQL_PROVIDER", "local")
+    assert client.get("/api/v1/auth/me").json()["sql_model_default"] == "qwen"
+    monkeypatch.setenv("PUCHOO_SQL_PROVIDER", "claude")
+    assert client.get("/api/v1/auth/me").json()["sql_model_default"] == "claude"
+    monkeypatch.setenv("PUCHOO_QUERY_PLANS_ENABLED", "true")
+    assert client.get("/api/v1/auth/me").json()["sql_model_default"] is None
+
+
+def test_omitted_model_keeps_the_server_provider(client, monkeypatch):
+    from apps.api.routers import query
+
+    monkeypatch.setenv("PUCHOO_QUERY_PLANS_ENABLED", "false")
+    monkeypatch.setenv("PUCHOO_SQL_PROVIDER", "deepseek")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "unit-test-placeholder")
+    monkeypatch.setenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/chat/completions")
+    calls = []
+
+    def answer(_client, **_kwargs):
+        calls.append("deepseek")
+        return "SELECT SUM(sales) AS total_sales FROM sales"
+
+    class DefaultClient:
+        provider_name = "server default"
+
+        def generate_sql(self, **_kwargs):
+            calls.append("default")
+            return "SELECT SUM(sales) AS total_sales FROM sales"
+
+    monkeypatch.setattr(query, "get_sql_client", lambda: DefaultClient())
+    monkeypatch.setattr(
+        query,
+        "_sql_client",
+        lambda model: (_ for _ in ()).throw(AssertionError("explicit model should not be selected"))
+        if model is not None
+        else DefaultClient(),
+    )
+    workspace = _confirm(client, "sales.csv", b"product,sales\nPen,50\nBook,40\n").json()["workspace"]["id"]
+    response = client.post(
+        f"/api/query/{workspace}/generate",
+        json={"question": "Show total sales"},
+        headers=csrf_headers(client),
+    )
+    assert response.status_code == 200, response.text
+    assert calls == ["default"]
+    assert "sql_model" not in response.json()
+
+
+def test_qwen_falls_back_to_the_existing_local_model_settings(monkeypatch):
+    from apps.api.routers import query
+
+    monkeypatch.delenv("PUCHOO_FREE_MODEL_URL", raising=False)
+    monkeypatch.delenv("PUCHOO_FREE_MODEL_NAME", raising=False)
+    monkeypatch.setenv("LOCAL_SQL_MODEL_URL", "http://127.0.0.1:8080/v1/chat/completions")
+    monkeypatch.setenv("LOCAL_SQL_MODEL_NAME", "your-finetuned-qwen-sql-7b")
+    client = query._sql_client("qwen")
+    assert client.endpoint == "http://127.0.0.1:8080/v1/chat/completions"
+    assert client.model == "your-finetuned-qwen-sql-7b"
+
+    monkeypatch.setenv("PUCHOO_FREE_MODEL_URL", "http://127.0.0.1:11434/v1/chat/completions")
+    monkeypatch.setenv("PUCHOO_FREE_MODEL_NAME", "qwen2.5-coder:7b")
+    client = query._sql_client("qwen")
+    assert client.endpoint == "http://127.0.0.1:11434/v1/chat/completions"
+    assert client.model == "qwen2.5-coder:7b"
+
+
+def test_deepseek_selection_keeps_the_configured_verifier(client, monkeypatch):
+    from apps.api.routers import query
+
+    monkeypatch.setenv("PUCHOO_QUERY_PLANS_ENABLED", "false")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "unit-test-placeholder")
+    calls = []
+
+    def configured_verifier():
+        calls.append("configured")
+        return NoVerifier()
+
+    monkeypatch.setattr(query, "get_verifier", configured_verifier)
+    monkeypatch.setattr(
+        query.DeepSeekSQLClient,
+        "_chat",
+        lambda *_args, **_kwargs: "SELECT SUM(sales) AS total_sales FROM sales",
+    )
+    workspace = _confirm(client, "sales.csv", b"product,sales\nPen,50\nBook,40\n").json()["workspace"]["id"]
+    proposal = client.post(
+        f"/api/query/{workspace}/generate",
+        json={"question": "Show total sales", "model": "deepseek"},
+        headers=csrf_headers(client),
+    ).json()
+    approved = client.post(
+        f"/api/query/{workspace}/pending/{proposal['pending_id']}/approve",
+        json={"sql_hash": proposal["sql_hash"]},
+        headers=csrf_headers(client),
+    )
+    assert approved.status_code == 200, approved.text
+    assert calls == ["configured"]
+
+
+def test_free_quota_skips_clarifications_and_early_rejections(client, monkeypatch):
+    from apps.api.routers import query
+
+    monkeypatch.setenv("PUCHOO_QUERY_PLANS_ENABLED", "true")
+    monkeypatch.setenv("PUCHOO_PAID_USER_IDS", "")
+    monkeypatch.setenv("PUCHOO_FREE_DAILY_QUERIES", "5")
+    monkeypatch.setattr(
+        query.LocalMLXSQLClient,
+        "_chat",
+        lambda *_args, **_kwargs: "SELECT region, SUM(sales) AS total_sales FROM sales GROUP BY region",
+    )
+    user_id = client.get("/api/v1/auth/me").json()["id"]
+    workspace = _confirm(client, "sales.csv", b"region,sales\nNorth,50\nSouth,40\n").json()["workspace"]["id"]
+
+    rejected = client.post(
+        f"/api/query/{workspace}/generate",
+        json={"question": "Which region has the best weather forecast?"},
+        headers=csrf_headers(client),
+    )
+    assert rejected.status_code == 400, rejected.text
+    assert _usage_count(user_id) == 0
+
+    clarification = client.post(
+        f"/api/query/{workspace}/generate",
+        json={"question": "Show the best region"},
+        headers=csrf_headers(client),
+    )
+    assert clarification.status_code == 200, clarification.text
+    assert clarification.json()["status"] == "clarification_required"
+    assert _usage_count(user_id) == 0
+    choice = clarification.json()["suggestions"][0]
+
+    follow_up = client.post(
+        f"/api/query/{workspace}/generate",
+        json={
+            "question": "Show the best region",
+            "clarifications": [{"reason": clarification.json()["reason"], "choice": choice}],
+        },
+        headers=csrf_headers(client),
+    )
+    assert follow_up.status_code == 200, follow_up.text
+    assert follow_up.json().get("status") == "pending_approval", follow_up.text
+    assert _usage_count(user_id) == 1
+
+
+def test_team_members_inherit_the_owner_plan(client, monkeypatch):
+    from types import SimpleNamespace
+    from backend.query_plans import account_query_plan
+
+    monkeypatch.setenv("PUCHOO_QUERY_PLANS_ENABLED", "true")
+    owner = client.get("/api/v1/auth/me").json()["id"]
+    monkeypatch.setenv("PUCHOO_PAID_USER_IDS", owner)
+    member = SimpleNamespace(id="member-1", workspace_owner_id=owner, institute_owner_id=None)
+    assert account_query_plan(member) == "paid"
+    other = SimpleNamespace(id="member-2", workspace_owner_id="someone-else", institute_owner_id=None)
+    assert account_query_plan(other) == "free"

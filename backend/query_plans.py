@@ -16,11 +16,33 @@ QueryPlan = Literal["free", "paid"]
 DEFAULT_FREE_DAILY_QUERIES = 500
 
 
-def account_query_plan(user_id: str) -> QueryPlan | None:
+def account_query_plan(user) -> QueryPlan | None:
+    """Plan for this account. Team members inherit the organization owner's plan."""
     if os.getenv("PUCHOO_QUERY_PLANS_ENABLED", "").strip().lower() not in {"true", "1", "yes"}:
         return None
-    paid_ids = {value.strip() for value in os.getenv("PUCHOO_PAID_USER_IDS", "").split(",")}
-    return "paid" if user_id in paid_ids else "free"
+    paid_ids = {value.strip() for value in os.getenv("PUCHOO_PAID_USER_IDS", "").split(",") if value.strip()}
+    user_id = getattr(user, "id", user)
+    owner_id = (
+        getattr(user, "workspace_owner_id", None)
+        or getattr(user, "institute_owner_id", None)
+        or user_id
+    )
+    return "paid" if user_id in paid_ids or owner_id in paid_ids else "free"
+
+
+def default_sql_model() -> Literal["qwen", "deepseek", "claude"]:
+    """The provider used when the browser does not choose a model."""
+    try:
+        from dotenv import load_dotenv
+        load_dotenv()
+    except ImportError:
+        pass
+    provider = (os.getenv("PUCHOO_SQL_PROVIDER") or "deepseek").strip().lower()
+    if provider == "local":
+        return "qwen"
+    if provider == "claude":
+        return "claude"
+    return "deepseek"
 
 
 def free_daily_limit() -> int:

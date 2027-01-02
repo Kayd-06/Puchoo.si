@@ -287,7 +287,7 @@ it('lets the user switch from an unavailable DeepSeek service back to Qwen', asy
     });
   page();
   const picker = screen.getByRole('combobox', { name: 'AI model' });
-  expect(picker).toHaveValue('qwen');
+  expect(picker).toHaveValue('server');
   fireEvent.change(picker, { target: { value: 'deepseek' } });
   fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Show total sales' } });
   fireEvent.click(screen.getByRole('button', { name: 'Run secure query' }));
