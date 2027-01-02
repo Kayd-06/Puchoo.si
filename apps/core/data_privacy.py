@@ -161,6 +161,8 @@ def install_log_redaction() -> None:
                 scrub_text(str(version)),
                 status,
             )
+            if record.exc_info and record.exc_info[0] is not None:
+                record.exc_text = safe_exception_text(record.exc_info)
             return record
         try:
             message = record.getMessage()
