@@ -1,3 +1,4 @@
+import FileReview from './FileReview';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -272,7 +273,19 @@ function BatchCard({
         />
       )}
       {item.status === 'ready' && preview.kind === 'table' && (
-        <PlainTablePreview preview={preview} fileName={item.file.name} headingId={`${id}-title`} />
+        <>
+          <PlainTablePreview
+            preview={preview}
+            fileName={item.file.name}
+            headingId={`${id}-title`}
+          />
+          <FileReview
+            reports={preview.insights}
+            selected={item.corrections}
+            onChange={(corrections) => onChange({ corrections })}
+            busy={busy}
+          />
+        </>
       )}
 
       {item.status === 'ready' && (
@@ -505,6 +518,7 @@ export default function BatchImport({
       fields.table_name = item.tableName.trim();
     }
     if (preview.kind === 'unknown') fields.header_row = item.headerRow;
+    if (item.corrections?.length) fields.corrections = item.corrections.join(',');
     if (item.confirmMismatch) fields.confirm_company_mismatch = 'true';
     return fields;
   }

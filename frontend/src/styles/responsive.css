@@ -403,7 +403,7 @@
   }
   #root
     .puchoo-reference-page
-    :is(.puchoo-proof-section, .puchoo-gnani-section, .puchoo-faq-section) {
+    :is(.puchoo-proof-section, .puchoo-sarvam-section, .puchoo-faq-section) {
     grid-template-columns: minmax(0, 1fr);
   }
   #root .puchoo-reference-page .puchoo-proof-section {
@@ -418,7 +418,7 @@
   }
   #root
     .puchoo-reference-page
-    :is(.puchoo-demo-section, .puchoo-voice-grid, .puchoo-gnani-section, .puchoo-faq-section) {
+    :is(.puchoo-demo-section, .puchoo-voice-grid, .puchoo-sarvam-section, .puchoo-faq-section) {
     min-width: 0;
   }
   #root

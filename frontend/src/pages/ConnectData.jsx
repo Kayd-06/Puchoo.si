@@ -1,3 +1,4 @@
+import FileReview from '../components/connect/FileReview';
 import { useState } from 'react';
 import '../styles/connectTabs.css';
 import { Link } from 'react-router-dom';
@@ -63,6 +64,8 @@ export default function ConnectData() {
     workspaces = [],
   } = useAppContext();
   const { user } = useAuth();
+  const [review, setReview] = useState(null);
+  const [corrections, setCorrections] = useState([]);
   const [activeTab, setActiveTab] = useState('upload');
   const [selectedFiles, setSelectedFiles] = useState([]);
   const [workspaceName, setWorkspaceName] = useState('');
@@ -138,6 +141,8 @@ export default function ConnectData() {
   const targetId = targetCompany ? targetCompany.id : '';
 
   const resetImport = () => {
+    setReview(null);
+    setCorrections([]);
     setTallyPreview(null);
     setHeaderPicker(null);
     setTableChoice(null);
@@ -255,7 +260,7 @@ export default function ConnectData() {
   };
 
   const confirmImport = async (fields) => {
-    const file = tallyPreview?.file || headerPicker?.file;
+    const file = tallyPreview?.file || headerPicker?.file || review?.file;
     if (!file) return;
     setUploadPhase('importing');
     setUploading(true);
@@ -290,6 +295,8 @@ export default function ConnectData() {
 
   const uploadFiles = async () => {
     if (!selectedFiles.length) return;
+    if (review?.file === selectedFiles[0])
+      return confirmImport({ corrections: corrections.join(',') });
     const numbersError = numbersFileError(selectedFiles);
     if (numbersError) {
       setUploadError(numbersError);
@@ -304,6 +311,10 @@ export default function ConnectData() {
         // get a preview before anything is saved.
         const [file] = selectedFiles;
         const preview = await previewTally(file, targetId);
+        if (preview.insights?.length && preview.kind === 'table') {
+          setReview({ file, reports: preview.insights });
+          return;
+        }
         if (preview.kind === 'tally') {
           showTallyPreview(file, preview);
           return;
@@ -683,6 +694,14 @@ export default function ConnectData() {
                     />
                   </>
                 )}
+                {review && (
+                  <FileReview
+                    reports={review.reports}
+                    selected={corrections}
+                    onChange={setCorrections}
+                    busy={uploading}
+                  />
+                )}
                 {selectedFiles.length > 0 && !uploading && !tallyPreview && !headerPicker && (
                   <div className="connect-selected-files">
                     <div>
@@ -692,9 +711,12 @@ export default function ConnectData() {
                           <span className="connect-file-name">{fileLabel(file)}</span>
                           <button
                             type="button"
-                            onClick={() =>
-                              setSelectedFiles((current) => current.filter((item) => item !== file))
-                            }
+                            onClick={() => {
+                              resetImport();
+                              setSelectedFiles((current) =>
+                                current.filter((item) => item !== file),
+                              );
+                            }}
                             aria-label={`Remove ${file.name}`}
                           >
                             <X size={14} />
@@ -711,7 +733,13 @@ export default function ConnectData() {
                       onNewNameChange={setWorkspaceName}
                     />
                     <button type="button" className="connect-submit" onClick={uploadFiles}>
-                      {targetCompany ? `Add to ${targetCompany.name}` : 'Create company'}{' '}
+                      {review
+                        ? corrections.length
+                          ? `Import with ${corrections.length} ${corrections.length === 1 ? 'change' : 'changes'}`
+                          : 'Import unchanged'
+                        : targetCompany
+                          ? `Add to ${targetCompany.name}`
+                          : 'Create company'}{' '}
                       <ArrowUpRight size={17} />
                     </button>
                   </div>

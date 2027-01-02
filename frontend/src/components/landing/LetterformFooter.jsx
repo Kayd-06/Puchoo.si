@@ -74,7 +74,7 @@ export default function LetterformFooter() {
           <div>
             <span>Product</span>
             <a href="#how">How it works</a>
-            <a href="#gnani">Gnani voice</a>
+            <a href="#sarvam">Sarvam AI</a>
             <a href="#faq">FAQs</a>
           </div>
           <div>

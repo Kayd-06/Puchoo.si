@@ -3,6 +3,7 @@ import { Outlet, useLocation } from 'react-router-dom';
 import { X } from 'lucide-react';
 import Sidebar from './Sidebar';
 import TopBar from './TopBar';
+import SessionPrivacyNotice from '../SessionPrivacyNotice';
 
 export default function AppShell() {
   const [compact, setCompact] = useState(() =>
@@ -85,6 +86,7 @@ export default function AppShell() {
       <main id="main-content" className="main-content">
         <TopBar onOpenNavigation={compact ? openDrawer : undefined} />
         <div className="page-container animate-fade-slide">
+          <SessionPrivacyNotice embedded />
           <Outlet />
         </div>
       </main>

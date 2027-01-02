@@ -28,6 +28,7 @@ function ProductLayout() {
 
 // Account pages still verify an existing session so GuestRoute can redirect an
 // already signed-in person. The marketing and legal pages stay network-clean.
+const productPaths = new Set(['/ask', '/connect', '/history', '/settings']);
 const sessionFreePaths = new Set(['/', '/privacy', '/terms']);
 
 function RoutedApplication() {
@@ -84,7 +85,7 @@ function RoutedApplication() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </Suspense>
-      <SessionPrivacyNotice />
+      {!productPaths.has(pathname.toLowerCase().replace(/\/$/, '')) && <SessionPrivacyNotice />}
     </AuthProvider>
   );
 }

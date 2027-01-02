@@ -762,3 +762,52 @@ html[data-theme='light'] #root .app-container .connect-page .connect-dropzone {
 .connect-selected-files .company-picker label > span {
   color: var(--source-muted);
 }
+.file-review {
+  padding: 16px;
+  margin: 14px 0;
+  max-height: 360px;
+  overflow: auto;
+  border: 1px solid var(--source-line);
+  border-radius: 14px;
+  background: var(--source-input);
+  color: var(--source-text);
+  font: 400 14px/1.55 var(--font-sans);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.file-review article,
+.file-review fieldset {
+  margin-top: 8px;
+}
+.file-review ul {
+  padding-left: 20px;
+  list-style: disc;
+}
+.file-review fieldset {
+  padding: 0;
+  border: 0;
+}
+.file-review legend {
+  font-weight: 600;
+}
+.file-review label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 5px 0;
+  cursor: pointer;
+  white-space: pre-wrap;
+}
+.file-review input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--source-accent);
+}
+#root
+  .app-container
+  .connect-page
+  .connect-upload-flow:has(.file-review)
+  > :is(.connect-dropzone:not(.is-uploading), .connect-upload-note, .connect-file-input) {
+  display: none;
+}

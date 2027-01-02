@@ -12,10 +12,13 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
-it('explains speech and translation in a dedicated Gnani section', () => {
+it('explains speech and translation in a dedicated Sarvam section', () => {
   render(<Landing />);
-  expect(screen.getByRole('region', { name: 'Your voice. Powered by Gnani.' })).toBeInTheDocument();
-  expect(screen.getByText(/Sarvam AI translates/)).toBeInTheDocument();
+  expect(
+    screen.getByRole('region', { name: 'Your language. Powered by Sarvam AI.' }),
+  ).toBeInTheDocument();
+  expect(screen.getByText(/Sarvam AI translates the question to English/)).toBeInTheDocument();
+  expect(screen.queryByText(/gnani/i)).not.toBeInTheDocument();
 });
 
 it('lets visitors pause the guided demo and select a step', () => {
@@ -26,15 +29,15 @@ it('lets visitors pause the guided demo and select a step', () => {
   expect(screen.getByText(/SELECT department/)).toBeInTheDocument();
 });
 
-it('closes navigation with Escape and offers a direct Gnani link', () => {
+it('closes navigation with Escape and offers a direct Sarvam link', () => {
   render(<Landing />);
   const toggle = screen.getByRole('button', { name: 'Open navigation' });
   fireEvent.click(toggle);
   expect(
     within(screen.getByRole('navigation', { name: 'Landing navigation' })).getByRole('link', {
-      name: 'Gnani voice',
+      name: 'Sarvam AI',
     }),
-  ).toHaveAttribute('href', '#gnani');
+  ).toHaveAttribute('href', '#sarvam');
   fireEvent.keyDown(document, { key: 'Escape' });
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
 });
@@ -43,10 +46,10 @@ it('offers segmented section navigation and updates the selected item', () => {
   render(<Landing />);
   const nav = within(screen.getByRole('navigation', { name: 'Primary navigation' }));
   expect(nav.getByRole('link', { name: 'Home' })).toHaveAttribute('aria-current', 'location');
-  const gnani = nav.getByRole('link', { name: 'Gnani' });
-  expect(gnani).toHaveAttribute('href', '#gnani');
-  fireEvent.click(gnani);
-  expect(gnani).toHaveAttribute('aria-current', 'location');
+  const sarvam = nav.getByRole('link', { name: 'Sarvam' });
+  expect(sarvam).toHaveAttribute('href', '#sarvam');
+  fireEvent.click(sarvam);
+  expect(sarvam).toHaveAttribute('aria-current', 'location');
   expect(nav.getByRole('link', { name: 'Home' })).not.toHaveAttribute('aria-current');
 });
 

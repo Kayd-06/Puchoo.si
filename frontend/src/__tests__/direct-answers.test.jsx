@@ -232,3 +232,38 @@ it('shows the analysis selector in the typed question language and switches answ
   const submitted = fetchApi.mock.calls.map(([, options]) => JSON.parse(options.body).question);
   expect(submitted).toEqual(['कुल बिक्री कितनी है?', 'हर महीने खर्च कितना था?']);
 });
+
+it('previews partial results and shares only the edited text on explicit action', async () => {
+  const open = vi.spyOn(window, 'open').mockImplementation(() => null);
+  fetchApi
+    .mockReset()
+    .mockResolvedValueOnce({ status: 'pending_approval', pending_id: 'p', sql_hash: 'h' })
+    .mockResolvedValueOnce({
+      record: {
+        id: 'summary',
+        question: 'Sales',
+        answer_status: 'partial',
+        limitations: ['Missing April'],
+        columns: ['sales'],
+        rows: [{ sales: 755 }],
+      },
+      presentation: { headline: 'Sales total' },
+    });
+  page();
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Sales' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Run secure query' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Share report' }));
+  const editor = screen.getByLabelText('Report text');
+  expect(editor.value).toContain('Missing April');
+  expect(editor.value).toContain('Not independently verified');
+  expect(editor.value).toContain('755');
+  fireEvent.change(editor, { target: { value: 'Edited ₹755' } });
+  expect(open).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: 'Open WhatsApp' }));
+  expect(open).toHaveBeenCalledWith(
+    'https://wa.me/?text=' + encodeURIComponent('Edited ₹755'),
+    '_blank',
+    'noopener,noreferrer',
+  );
+  open.mockRestore();
+});

@@ -16,7 +16,7 @@ import { Link } from 'react-router-dom';
 import NodeSphere from './NodeSphere';
 import { PillButton, Reveal, SectionHeading, focusRing } from './ui';
 
-const tools = ['FastAPI', 'React', 'Gnani', 'Sarvam AI', 'DeepSeek', 'PostgreSQL', 'ChromaDB'];
+const tools = ['FastAPI', 'React', 'Sarvam AI', 'DeepSeek', 'PostgreSQL', 'ChromaDB'];
 
 const capabilities = [
   {
@@ -31,7 +31,7 @@ const capabilities = [
     title: 'Voice input',
     icon: AudioLines,
     description:
-      'Speak the question instead of typing. Gnani turns your speech into text in the language you spoke, and can read the answer summary aloud.',
+      'Speak the question instead of typing. Puchoo.si transcribes your question and can read the answer summary aloud.',
   },
   {
     id: 'approve',
@@ -158,9 +158,9 @@ const faqs = [
   },
   {
     category: 'Languages',
-    question: 'Which languages can I use, and what do Gnani and Sarvam AI do?',
+    question: 'Which languages can I use, and what does Sarvam AI do?',
     answer:
-      'You can type or speak in English or Indian languages. Gnani handles speech-to-text and reads answers aloud; Sarvam AI only translates the question to English and the answer back.',
+      'You can type or speak in English or Indian languages. Sarvam AI translates the question to English and translates the answer back.',
   },
   {
     category: 'Languages',
@@ -216,7 +216,7 @@ export function BuiltWith() {
   return (
     <section
       className="mx-3 overflow-hidden rounded-[28px] bg-white py-14 md:mx-4"
-      aria-label="Built with FastAPI, React, Gnani, Sarvam AI, DeepSeek, PostgreSQL, and ChromaDB"
+      aria-label="Built with FastAPI, React, Sarvam AI, DeepSeek, PostgreSQL, and ChromaDB"
     >
       <div className="mx-auto max-w-6xl px-5 md:px-8">
         <p className="text-sm font-medium text-[#6B7280]">Built with</p>

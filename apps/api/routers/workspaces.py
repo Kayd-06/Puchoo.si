@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 import pandas as pd
+from starlette.concurrency import run_in_threadpool
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from sqlalchemy.exc import SQLAlchemyError
@@ -22,6 +23,7 @@ from apps.core.db_connection import (
     ServerConnection,
 )
 from apps.core import company_files
+from apps.core.file_insights import review_frames, questions_for
 from apps.core.company_files import CompanyFileError, CompanyMismatchError
 from apps.core.tally_import import TallyImportError
 from apps.core.photo_capture import (
@@ -52,6 +54,7 @@ from apps.core.workspaces import (
     create_tabular_workspace,
     create_tabular_collection_workspace,
     get_schema_metrics,
+    get_schema_catalog,
     get_schema_snapshot,
     get_schema_table_stats,
 )
@@ -528,6 +531,7 @@ async def preview_import(
     except ValueError:
         raise HTTPException(status_code=400, detail="The uploaded file could not be processed.") from None
     return {"kind": "table", "suggested_table": suggested_plain, **_table_preview(frames),
+            "insights": await run_in_threadpool(review_frames, frames, contents),
             **({"company": company} if target is not None else {})}
 
 
@@ -560,6 +564,7 @@ async def confirm_import(
     file: UploadFile = File(...),
     name: str = Form(""),
     header_row: str = Form(""),
+    corrections: str = Form(""),
     target_workspace_id: str = Form(""),
     table_name: str = Form(""),
     mode: str = Form(""),
@@ -578,6 +583,18 @@ async def confirm_import(
         raise HTTPException(status_code=400, detail="Choose whether to add rows to a table or create a new table.")
     target = _company_target(target_workspace_id, user)
     file_label = label.strip() or None
+    prepared = None
+    inspection = _inspect(filename, contents) if chosen_header is None else None
+    if corrections:
+        if inspection is None or inspection.kind != "table":
+            raise HTTPException(status_code=400, detail="Corrections require a plain spreadsheet.")
+        try:
+            prepared = tabular_frames(filename, contents)
+            await run_in_threadpool(review_frames, prepared, contents, corrections)
+        except UploadLimitError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+        except ValueError:
+            raise HTTPException(status_code=400, detail="Review this file again before applying changes.") from None
     try:
         if target is not None:
             if chosen_header is not None:
@@ -591,7 +608,7 @@ async def confirm_import(
                 summary: Dict[str, Any] = {"kind": "table", "table": tables[0], "tables": tables}
                 title, body = "File added", f"{file_label or Path(filename).stem} added to {target.get('name', 'your company')}."
             else:
-                inspection = _inspect(filename, contents)
+                assert inspection is not None
                 if inspection.kind == "tally":
                     report = inspection.report
                     result = _apply_company_change(
@@ -608,7 +625,7 @@ async def confirm_import(
                     tables = _apply_company_change(
                         target, user,
                         lambda workspace: company_files.add_frames(
-                            company_workspace_file(workspace), tabular_frames(filename, contents),
+                            company_workspace_file(workspace), prepared or tabular_frames(filename, contents),
                             base_name=table_name.strip() or Path(filename).stem,
                             label=file_label or Path(filename).stem, source_file=filename,
                         ),
@@ -633,7 +650,7 @@ async def confirm_import(
             )
             summary = {"kind": "table"}
         else:
-            inspection = _inspect(filename, contents)
+            assert inspection is not None
             if inspection.kind == "tally":
                 report = inspection.report
                 workspace, result = create_tally_workspace(
@@ -644,7 +661,8 @@ async def confirm_import(
                            "rows_skipped": result.rows_skipped, "rows_replaced": result.rows_replaced}
             elif inspection.kind == "table":
                 workspace = create_tabular_workspace(
-                    company_name or filename.rsplit(".", 1)[0], filename, contents, table_name=table_name.strip()
+                    company_name or filename.rsplit(".", 1)[0], filename, contents, table_name=table_name.strip(),
+                    prepared_frames=prepared,
                 )
                 summary = {"kind": "table"}
             else:
@@ -1183,3 +1201,12 @@ def update_semantic_config(
         return session_manager.set_semantic_config(workspace_id, request.model_dump())
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from None
+
+
+@router.get("/{workspace_id}/questions")
+def starter_questions(workspace_id: str, workspace: Dict = Depends(require_workspace_editor)) -> list[str]:
+    try:
+        catalog = get_schema_catalog(workspace["database_uri"], connect_args=_source_connect_args(workspace))
+        return questions_for(catalog.tables)
+    except ValueError:
+        return []

@@ -350,7 +350,7 @@ function MainHero() {
             <nav aria-label="Primary navigation" className="puchoo-nav-segments">
               {[
                 ['home', 'Home'],
-                ['gnani', 'Gnani'],
+                ['sarvam', 'Sarvam'],
                 ['how', 'How it works'],
                 ['faq', 'FAQs'],
               ].map(([id, label]) => (
@@ -392,8 +392,8 @@ function MainHero() {
             aria-label="Landing navigation"
             className="puchoo-reference-menu"
           >
-            <a href="#gnani" onClick={() => selectSection('gnani')}>
-              Gnani voice
+            <a href="#sarvam" onClick={() => selectSection('sarvam')}>
+              Sarvam AI
             </a>
             <a href="#how" onClick={() => selectSection('how')}>
               How it works
@@ -442,7 +442,7 @@ function MainHero() {
           <i />
           <span>100</span>
         </div>
-        <a href="#gnani" className={`puchoo-reference-scroll ${focusRing}`}>
+        <a href="#sarvam" className={`puchoo-reference-scroll ${focusRing}`}>
           Scroll down <ArrowDown size={14} />
         </a>
       </div>
@@ -450,48 +450,48 @@ function MainHero() {
   );
 }
 
-function GnaniSection() {
+function SarvamSection() {
   return (
-    <section id="gnani" className="puchoo-gnani-section" aria-labelledby="gnani-title">
-      <div className="puchoo-gnani-heading" data-scroll-reveal>
-        <span className="puchoo-section-kicker">01 / The voice behind the question</span>
-        <div className="puchoo-gnani-badge">
-          <AudioLines size={17} /> Speech powered by Gnani
+    <section id="sarvam" className="puchoo-sarvam-section" aria-labelledby="sarvam-title">
+      <div className="puchoo-sarvam-heading" data-scroll-reveal>
+        <span className="puchoo-section-kicker">Ask in your language</span>
+        <div className="puchoo-sarvam-badge">
+          <AudioLines size={17} /> Translation by Sarvam AI
         </div>
-        <h2 id="gnani-title">
-          Your voice. <br />
-          Powered by Gnani.
+        <h2 id="sarvam-title">
+          Your language. <br />
+          Powered by Sarvam AI.
         </h2>
         <p>
-          A question should start with a thought, not a keyboard. Gnani brings speech to your
-          Puchoo.si workspace, from the first spoken question to an answer you can hear.
+          Ask about your data in a supported Indian language. Sarvam AI helps Puchoo.si translate
+          your question and return the answer in your language.
         </p>
         <a href="/signup" className={`puchoo-text-link ${focusRing}`}>
-          Find your voice <ArrowUpRight size={16} />
+          Try Puchoo.si <ArrowUpRight size={16} />
         </a>
       </div>
-      <div className="puchoo-gnani-flow" data-scroll-reveal>
-        <div className="puchoo-gnani-flow-top">
+      <div className="puchoo-sarvam-flow" data-scroll-reveal>
+        <div className="puchoo-sarvam-flow-top">
           <span>ONE QUESTION. A CONNECTED FLOW.</span>
           <AudioLines size={20} />
         </div>
         <ol>
           <li>
-            <span className="puchoo-gnani-icon">
+            <span className="puchoo-sarvam-icon">
               <Mic size={22} />
             </span>
             <div>
-              <span className="puchoo-gnani-label">01 / SPEAK</span>
+              <span className="puchoo-sarvam-label">01 / ASK</span>
               <h3>Start in your language.</h3>
-              <p>Gnani transcribes your recorded question into text in the language you spoke.</p>
+              <p>Type or speak your question in a supported language.</p>
             </div>
           </li>
           <li>
-            <span className="puchoo-gnani-icon">
+            <span className="puchoo-sarvam-icon">
               <Languages size={22} />
             </span>
             <div>
-              <span className="puchoo-gnani-label">02 / UNDERSTAND</span>
+              <span className="puchoo-sarvam-label">02 / UNDERSTAND</span>
               <h3>Keep the meaning.</h3>
               <p>
                 Sarvam AI translates the question to English and the answer back. Puchoo.si
@@ -500,17 +500,17 @@ function GnaniSection() {
             </div>
           </li>
           <li>
-            <span className="puchoo-gnani-icon">
+            <span className="puchoo-sarvam-icon">
               <Volume2 size={22} />
             </span>
             <div>
-              <span className="puchoo-gnani-label">03 / LISTEN</span>
+              <span className="puchoo-sarvam-label">03 / LISTEN</span>
               <h3>Hear the answer.</h3>
-              <p>Gnani turns answer text into speech so you can listen as well as read.</p>
+              <p>Read the answer in your language or use playback to hear it.</p>
             </div>
           </li>
         </ol>
-        <div className="puchoo-gnani-flow-bottom">
+        <div className="puchoo-sarvam-flow-bottom">
           <ShieldCheck size={16} />
           <span>Same workspace. Same read-only guardrails.</span>
         </div>
@@ -542,8 +542,8 @@ function CommonQuestions() {
             'Analytics queries run through server-side validation with read-only guardrails. Your workspace scopes access to the data sources available to you.',
           ],
           [
-            'What do Gnani and Sarvam AI do?',
-            'Gnani handles speech transcription and spoken answers. Sarvam AI handles translation, while Puchoo.si manages the analytics workflow.',
+            'What does Sarvam AI do?',
+            'Sarvam AI translates supported questions to English and translates the answer back. Puchoo.si validates and runs the read-only query.',
           ],
           [
             'Where do I start?',
@@ -654,7 +654,7 @@ export default function Landing() {
       </script>
       <main id="main-content">
         <MainHero />
-        <GnaniSection />
+        <SarvamSection />
         <section
           id="how"
           className={`puchoo-editorial-intro${globePaused ? ' is-motion-paused' : ''}`}
