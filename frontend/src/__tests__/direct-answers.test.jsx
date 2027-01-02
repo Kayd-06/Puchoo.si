@@ -267,3 +267,38 @@ it('previews partial results and shares only the edited text on explicit action'
   );
   open.mockRestore();
 });
+
+it('lets the user switch from an unavailable DeepSeek service back to Qwen', async () => {
+  fetchApi.mockReset();
+  fetchApi
+    .mockRejectedValueOnce(
+      Object.assign(new Error('DeepSeek is temporarily unavailable.'), { status: 503 }),
+    )
+    .mockResolvedValueOnce({ status: 'pending_approval', pending_id: 'local', sql_hash: 'hash' })
+    .mockResolvedValueOnce({
+      record: {
+        id: 'local-answer',
+        question: 'Show total sales',
+        columns: ['sales'],
+        rows: [{ sales: 755 }],
+        sql_model: 'qwen',
+      },
+      presentation: { headline: 'Total Sales: 755' },
+    });
+  page();
+  const picker = screen.getByRole('combobox', { name: 'AI model' });
+  expect(picker).toHaveValue('server');
+  fireEvent.change(picker, { target: { value: 'deepseek' } });
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Show total sales' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Run secure query' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'DeepSeek is temporarily unavailable.',
+  );
+  expect(JSON.parse(fetchApi.mock.calls[0][1].body).model).toBe('deepseek');
+  fireEvent.change(picker, { target: { value: 'qwen' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Run secure query' }));
+  expect(await screen.findByText('Total Sales: 755')).toBeInTheDocument();
+  expect(screen.getByText('Query prepared with Qwen2.5 Coder')).toBeInTheDocument();
+  expect(JSON.parse(fetchApi.mock.calls[1][1].body).model).toBe('qwen');
+  expect(JSON.parse(fetchApi.mock.calls[2][1].body)).toEqual({ sql_hash: 'hash' });
+});

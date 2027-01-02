@@ -703,6 +703,7 @@ export default function AskData() {
   } = useAppContext();
   const sourceNeedsReupload = needsReupload(activeWorkspace);
   const { user } = useAuth();
+  const [sqlModel, setSqlModel] = useState(null);
   const scope = chatScope(user, activeWorkspaceId);
   const currentScope = useRef(scopeKey(scope));
   const identity = scopeKey(scope);
@@ -849,15 +850,19 @@ export default function AskData() {
     throw new Error('The query could not be executed after an automatic correction.');
   };
 
+  const generateBody = (query, answers) =>
+    JSON.stringify({
+      question: query,
+      language_code: questionLanguage,
+      clarifications: answers,
+      ...(!user?.query_plan && sqlModel && sqlModel !== 'server' && { model: sqlModel }),
+    });
+
   // Generate one question and run it without replacing the visible result.
   const runAnalysisPart = async (query, answers, token) => {
     const proposal = await fetchApi(`/query/${activeWorkspaceId}/generate`, {
       method: 'POST',
-      body: JSON.stringify({
-        question: query,
-        language_code: questionLanguage,
-        clarifications: answers,
-      }),
+      body: generateBody(query, answers),
     });
     if (!requestCurrent(token)) return null;
     if (['clarification_required', 'answer_unavailable'].includes(proposal.status)) {
@@ -947,11 +952,7 @@ export default function AskData() {
       }
       const proposal = await fetchApi(`/query/${activeWorkspaceId}/generate`, {
         method: 'POST',
-        body: JSON.stringify({
-          question: questionForQuery,
-          language_code: questionLanguage,
-          clarifications: clarificationAnswers,
-        }),
+        body: generateBody(questionForQuery, clarificationAnswers),
       });
       if (!requestCurrent(token)) return;
       if (['clarification_required', 'answer_unavailable'].includes(proposal.status)) {
@@ -1467,6 +1468,38 @@ export default function AskData() {
                 aria-describedby={loading ? 'query-processing-status' : undefined}
                 rows="3"
               />
+              {user?.query_plan ? (
+                <p className="ask-query-plan">
+                  {user.query_plan === 'free'
+                    ? `Free · Qwen on the backend server · ${user.free_daily_queries} queries per day`
+                    : 'Paid · DeepSeek'}
+                </p>
+              ) : (
+                <label className="ask-model-picker">
+                  AI model
+                  <select
+                    value={
+                      sqlModel ||
+                      (user?.sql_model_default === 'qwen' || user?.sql_model_default === 'deepseek'
+                        ? user.sql_model_default
+                        : 'server')
+                    }
+                    onChange={(event) => setSqlModel(event.target.value)}
+                    disabled={loading}
+                  >
+                    {user?.sql_model_default !== 'qwen' &&
+                      user?.sql_model_default !== 'deepseek' && (
+                        <option value="server">
+                          {user?.sql_model_default === 'claude'
+                            ? 'Server default (Claude)'
+                            : 'Server default'}
+                        </option>
+                      )}
+                    <option value="qwen">Qwen2.5 Coder (on the backend server)</option>
+                    <option value="deepseek">DeepSeek</option>
+                  </select>
+                </label>
+              )}
               <div className="ask-prompt-controls">
                 <div className="ask-prompt-meta">
                   <span>
@@ -1769,6 +1802,15 @@ export default function AskData() {
                 </div>
                 <span className={verificationBadge.className}>{verificationBadge.label}</span>
               </header>
+              {result.record.sql_model && (
+                <p className="result-verification-notice">
+                  {result.record.generation_method === 'schema-guided fallback'
+                    ? 'Query prepared from the data schema'
+                    : result.record.sql_model === 'qwen'
+                      ? 'Query prepared with Qwen2.5 Coder'
+                      : 'Query prepared with DeepSeek'}
+                </p>
+              )}
               {verificationBadge.notice && (
                 <p className="result-verification-notice" role="status">
                   {verificationBadge.notice}

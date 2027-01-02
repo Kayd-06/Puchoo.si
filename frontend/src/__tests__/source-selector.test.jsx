@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -97,7 +97,7 @@ it.each(
     expect(select).toHaveAttribute('aria-expanded', 'true');
     const menu = screen.getByRole('listbox', { name: 'Active data sources' });
     expect(menu).toBeVisible();
-    expect(screen.getAllByRole('option')).toHaveLength(20);
+    expect(within(menu).getAllByRole('option')).toHaveLength(20);
     if (width <= 720) {
       expect(menu).toHaveStyle({ position: 'static', overflowY: 'auto' });
       expect(menu.style.maxHeight || getComputedStyle(menu).maxHeight).not.toBe('');
