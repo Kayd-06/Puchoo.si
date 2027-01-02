@@ -34,7 +34,7 @@ from apps.core.llm_client import (
 from apps.core.spreadsheet_grounding import spreadsheet_feedback
 from apps.core.repair_semantics import repair_preserves_query, RepairMeaningError
 from apps.core.verification import get_verifier, verification_unavailable
-from apps.core.question_scope import classify_question_scope
+from apps.core.question_scope import REFUSAL_MESSAGE, classify_question_scope, is_unfiltered_table_listing, question_has_data_terms, refusal_for_question
 from apps.core.workspaces import get_schema_catalog, get_schema_snapshot
 from apps.core.sarvam_client import SarvamClient, SarvamConfigurationError, MAX_TRANSLATION_CHARS
 from apps.core.indian_languages import SARVAM_TRANSLATION_LANGUAGE_CODES, normalize_language_code
@@ -465,8 +465,13 @@ def generate_query(
         raise HTTPException(status_code=403, detail="This model is unavailable on your account plan.")
     sql_model = plan_model or request.model
     language_code = _spoken_language(request.language_code) or _infer_indic_language(question)
+    # Refuse chit-chat, general knowledge, destructive requests and secret/prompt
+    # requests before a cached proposal or either model can answer them.
+    if refusal_for_question(question):
+        raise HTTPException(status_code=400, detail=REFUSAL_MESSAGE)
     cache_scope = None
     cache_generation = 0
+    cached_response = None
     if cache_enabled():
         cache_scope = _cache_scope(
             workspace_id, workspace, user,
@@ -474,21 +479,20 @@ def generate_query(
             sql_model=sql_model,
         )
         cache_generation = query_schema_cache.generation(cache_scope["tenant_id"], workspace_id)
-        cached_response = _cached_proposal_response(
-            cache_scope, db=db, user=user, workspace_id=workspace_id, question=question, started=started,
-        )
-        if cached_response is not None:
-            # A cached proposal answers the submitted question, so it counts once.
-            # Clarification prompts return before this point and are not cached.
-            if query_plan == "free":
-                charge_free_query(db, user.id)
-            return cached_response
     try:
         planning_question = canonicalize_analytics_question(
             _translate_for_sql(question, language_code)
         )
     except ValueError as exc:
         logger.info("query question rejected type=%s", type(exc).__name__)
+        if cache_scope is not None:
+            cached_response = _cached_proposal_response(
+                cache_scope, db=db, user=user, workspace_id=workspace_id, question=question, started=started,
+            )
+            if cached_response is not None:
+                if query_plan == "free":
+                    charge_free_query(db, user.id)
+                return cached_response
         raise HTTPException(status_code=400, detail="The question could not be processed.") from None
 
     controls = session_manager.get_guardrails(workspace_id)
@@ -499,8 +503,26 @@ def generate_query(
         schema = _schema_for_query(workspace_id, workspace)
         semantic_config = session_manager.get_semantic_config(workspace_id)
         scope = classify_question_scope(schema, planning_question, semantic_config=semantic_config)
-        if scope.blocking:
-            raise HTTPException(status_code=400, detail="I can only answer questions using data available in this workspace.")
+        if scope.blocking or refusal_for_question(planning_question):
+            raise HTTPException(status_code=400, detail=REFUSAL_MESSAGE)
+        if cache_scope is not None:
+            cached_response = _cached_proposal_response(
+                cache_scope, db=db, user=user, workspace_id=workspace_id, question=question, started=started,
+            )
+        if cached_response is not None:
+            cached_sql = cached_response.get("sql")
+            if (
+                isinstance(cached_sql, str)
+                and is_unfiltered_table_listing(cached_sql, workspace.get("dialect", "sqlite"))
+                and not question_has_data_terms(schema, planning_question, semantic_config=semantic_config)
+                and not question_has_data_terms(schema, question, semantic_config=semantic_config)
+            ):
+                raise HTTPException(status_code=400, detail=REFUSAL_MESSAGE)
+            # A cached proposal answers the submitted question, so it counts once.
+            # Clarification prompts return before this point and are not cached.
+            if query_plan == "free":
+                charge_free_query(db, user.id)
+            return cached_response
         # Keyword misses (synonyms, translated wording) are advisory only: the
         # guardrail and the user's approval still gate every query.
         scope_warning = scope.warning
@@ -721,6 +743,13 @@ def generate_query(
                 feedback.extend(plan_constraint_feedback(structured_plan, generated_sql))
             if feedback:
                 raise SQLGenerationError("The generated query does not preserve the requested meaning.")
+
+        if (
+            is_unfiltered_table_listing(guarded.sql, workspace.get("dialect", "sqlite"))
+            and not question_has_data_terms(schema, planning_question, semantic_config=semantic_config)
+            and not question_has_data_terms(schema, question, semantic_config=semantic_config)
+        ):
+            raise HTTPException(status_code=400, detail=REFUSAL_MESSAGE)
 
         proposal = {
             "id": f"qry_{uuid4().hex[:12]}",
