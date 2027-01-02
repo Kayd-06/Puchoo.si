@@ -221,6 +221,8 @@ class UserResponse(BaseModel):
     tenant_id: str
     capabilities: AccountCapabilities
     temporary_access: ActiveTemporaryAccessResponse | None = None
+    query_plan: Literal["free", "paid"] | None = None
+    free_daily_queries: int | None = None
 
 
 PROFILE_IMAGE_MAX_BYTES = 200 * 1024

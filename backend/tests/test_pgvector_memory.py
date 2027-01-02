@@ -95,7 +95,7 @@ def test_migration_skips_vector_table_on_sqlite_and_downgrades(tmp_path):
         database.configure_database("sqlite:///" + (tmp_path / "m.db").as_posix())
         database.init_db()
         with database.engine.connect() as connection:
-            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20261230_0022"
+            assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20270102_query_plan_usage"
         assert TABLE not in inspect(database.engine).get_table_names()
         config = database._alembic_config()
         command.downgrade(config, "20261230_0021")
@@ -326,7 +326,7 @@ def test_migration_on_postgres_without_pgvector(backend, monkeypatch):
             command.upgrade(config, "head")
             assert TABLE not in inspect(database.engine).get_table_names()
             with database.engine.connect() as connection:
-                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20261230_0022"
+                assert connection.scalar(text("SELECT version_num FROM alembic_version")) == "20270102_query_plan_usage"
     finally:
         database.configure_database(original_url)
         with base.begin() as connection:

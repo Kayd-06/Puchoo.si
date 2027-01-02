@@ -457,3 +457,37 @@ html[data-theme='light'] #root .app-container .ask-page {
   border: 1px solid var(--ask-border);
   border-radius: 8px;
 }
+
+.ask-query-plan {
+  margin: 0;
+  padding: 0 16px 8px;
+  color: var(--ask-muted);
+  font-size: 12px;
+  text-align: left;
+}
+
+.ask-model-picker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px 10px;
+  color: var(--ask-muted);
+  font-size: 13px;
+  text-align: left;
+}
+
+.ask-model-picker select {
+  min-height: 34px;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--ask-border);
+  border-radius: 8px;
+  background: var(--ask-voice-bg);
+  color: var(--ask-text);
+  font: inherit;
+}
+
+.ask-model-picker select:focus-visible {
+  outline: 2px solid var(--ask-focus);
+  outline-offset: 2px;
+}

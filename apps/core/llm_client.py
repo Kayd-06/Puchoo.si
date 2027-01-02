@@ -1163,7 +1163,7 @@ class LocalMLXSQLClient:
             if not usage_recorded:
                 record_usage(self, None, provider="local", model=self.model)
             raise LocalMLXConfigurationError(
-                "The local SQL model is unavailable. Start the Qwen chat server and try again."
+                "The local SQL model is unavailable. Start the local model server and try again."
             ) from exc
 
     def generate_plan(self, *, schema: str, question: str) -> str:

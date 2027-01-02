@@ -265,3 +265,43 @@ The presentation/video script is [gnani_script.md](gnani_script.md). Keep this f
 Plain CSV and XLSX previews check up to 25,000 rows per sheet and 300,000 cells per file. A partial check shows its coverage and offers no changes or business alerts. Each fully checked sheet offers up to 24 corrections for duplicate rows and case or spacing variants. Missing entries, repeated IDs and unrecognised dates are flagged for manual review. Dates are interpreted year-first or day-first. Tally reports and custom-header layouts retain their separate previews.
 
 Alerts are import-time checks. Sales, revenue or refund totals must differ by at least 40% from the previous seven recorded days' average. Attendance below 60% is counted by record. The app does not infer unique students or monitor the source in the background.
+
+## Choose a SQL model
+
+When `PUCHOO_QUERY_PLANS_ENABLED=false`, Ask Data offers a choice between Qwen2.5 Coder via Ollama and DeepSeek. Qwen is the initial selection. Choose a model before submitting a question. Both choices use the same read-only query checks. If a provider is unavailable, select the other model and retry. Qwen uses only the configured local SQL endpoint. DeepSeek requires `DEEPSEEK_API_KEY` on the backend.
+
+Run `npm run dev:ollama` to start the local service, or `npm run dev:ollama -- list` to list installed models. The command uses the checkout’s `.pucho/ollama/ollama-ssd` launcher if present and otherwise finds Ollama on your PATH. Set `PUCHOO_OLLAMA_BIN` if you use a different location.
+
+## Free and paid SQL model plans
+
+Enable the plan split with `PUCHOO_QUERY_PLANS_ENABLED=true` in the backend environment. Start Ollama on the backend host and run `ollama pull qwen2.5-coder:7b` to make the default free model available. If Ollama runs on another machine, set `PUCHOO_FREE_MODEL_URL` to its private OpenAI-compatible chat endpoint. Model hosting is separate from the frontend.
+
+Every account starts on Free when plan routing is enabled. Free has 500 submitted questions per account per UTC day by default. Set `PUCHOO_FREE_DAILY_QUERIES` to adjust this cap. Each accepted submission counts once, including clarification requests and failed model attempts. Automatic SQL retries and repairs are included in the original submission.
+
+To grant Paid access, add the account ID to the comma-separated `PUCHOO_PAID_USER_IDS` backend setting and configure `DEEPSEEK_API_KEY`. The signed-in account ID is available as `id` in `GET /api/v1/auth/me`. Restart the API after configuration changes. Billing and self-service upgrades require a separate integration. Normal rate limits still apply to Paid.
+
+Both plans use the existing read-only SQL guardrails. Free SQL requests never fall back to DeepSeek, and free results skip hosted AI verification. Paid uses DeepSeek when SQL generation or independent verification needs a model. Schema-based answers can run without a model on either plan. Voice and translation use their existing services when requested.
+
+### Qwen spreadsheet accuracy
+
+Qwen proposes SQL for tabular uploads such as CSV and XLSX. Puchoo validates the SQL and builds the answer from the rows the database returns. For free-plan uploads, Puchoo also checks for hard-coded answers and common errors in simple totals. If the model still cannot produce an acceptable query after its bounded retries, Puchoo asks for a clearer question or reports that it could not build an answer. These checks cover specific errors. Review the query and use independently calculated answers to evaluate new workloads.
+
+The free model defaults to `qwen2.5-coder:7b`. To compare the larger version on a host with spare memory, pull `qwen2.5-coder:14b` with Ollama and set `PUCHOO_FREE_MODEL_NAME=qwen2.5-coder:14b`. Check both query accuracy and latency before switching a shared deployment.
+
+For a short Apple Silicon LoRA experiment, install MLX-LM in an isolated environment and generate a synthetic dataset. The generator keeps validation and test schemas separate from training and reads no customer files.
+
+```bash
+PYTHONPATH=. python scripts/prepare-qwen-sql-training.py /tmp/puchoo-qwen-data
+mlx_lm.lora --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit \
+  --data /tmp/puchoo-qwen-data --train --mask-prompt --num-layers 4 \
+  --batch-size 1 --iters 16 --max-seq-length 2048 --adapter-path /tmp/puchoo-qwen-adapter
+```
+
+Use an environment with MLX-LM and Puchoo's SQL parser installed to compare the base checkpoint and the adapter on held-out tables. Run the same command twice and add `--adapter /tmp/puchoo-qwen-adapter` on the second run. It checks returned rows against known SQL results and counts incorrect and blocked answers separately.
+
+```bash
+PYTHONPATH=. python scripts/prepare-qwen-sql-training.py /tmp/puchoo-qwen-data \
+  --model mlx-community/Qwen2.5-Coder-7B-Instruct-4bit
+```
+
+Treat the small dataset as a training and evaluation smoke test. Before serving an adapter, validate it on independently reviewed examples covering your formats, joins, date ranges and missing-data cases.
